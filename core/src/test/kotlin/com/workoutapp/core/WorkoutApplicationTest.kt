@@ -43,6 +43,145 @@ class WorkoutApplicationTest {
     private val app = WorkoutApplication(repository, TestClock(), TestIds())
 
     @Test
+    fun `program JSON retains fixed targets and requires a supported version`() {
+        val program = WorkoutProgram(
+            version = 1,
+            exercises = listOf(programExercise(), programExercise("hold", "Box hold", ProgramTarget.Time(45))),
+            workouts = listOf(ProgramWorkout("Basics", listOf("hold", "step"), listOf("MONDAY", "FRIDAY"))),
+        )
+        val json = ProgramJson.encode(program)
+        assertEquals(program, ProgramJson.decode(json))
+        assertEquals("invalid_program", assertFailsWith<WorkoutException> {
+            ProgramJson.decode(json.replace("\"sets\": 2", "\"sets\": \"2\""))
+        }.code)
+        assertEquals("unsupported_program_version", assertFailsWith<WorkoutException> {
+            ProgramJson.decode("""{"version":2,"differentSchema":true}""")
+        }.code)
+        assertEquals("invalid_program", assertFailsWith<WorkoutException> {
+            ProgramJson.decode(json.replace("\"reps\"", "\"range\""))
+        }.code)
+        assertEquals("invalid_program", assertFailsWith<WorkoutException> {
+            ProgramJson.decode("""{"version":"1","exercises":[],"workouts":[]}""")
+        }.code)
+    }
+
+    @Test
+    fun `preview reconciles exact matches and reports fields before an explicit mapping`() {
+        val current = app.createExercise("Step-up", 2, 10, 5.0, 2.5, 1.0)
+        val matching = programExercise()
+        val different = matching.copy(sets = 3, target = ProgramTarget.Time(45), startingWeightLb = 0.0)
+        val program = WorkoutProgram(1, listOf(matching), listOf(ProgramWorkout("Basics", listOf("step"), emptyList())))
+
+        val exact = app.programs.preview(program)
+        assertEquals(current, exact.exercises.single().reusedExercise)
+        assertTrue(exact.exercises.single().differences.isEmpty())
+        val changed = program.copy(exercises = listOf(different))
+        val preview = app.programs.preview(changed)
+        assertEquals("duplicate_exercise", preview.problems.single().code)
+        assertEquals(listOf("Sets", "Target", "Weight (lb)"), preview.exercises.single().differences.map { it.field })
+        assertEquals(ProgramFieldDifference("Target", "45 sec", "10 reps"), preview.exercises.single().differences[1])
+        assertEquals(listOf(current), app.listExercises())
+        assertTrue(app.listWorkouts().isEmpty())
+
+        val actions = mapOf("step" to ProgramExerciseAction.Reuse(current.id))
+        val mapped = app.programs.preview(changed, actions)
+        assertTrue(mapped.problems.isEmpty())
+        assertEquals(current, mapped.exercises.single().reusedExercise)
+        assertEquals(1, app.programs.importProgram(changed, actions, reviewed = mapped).reusedExerciseCount)
+        assertEquals(listOf(current), app.listExercises())
+        assertEquals(listOf(WorkoutExerciseRef(current.id, 0)), app.listWorkouts().single().exercises)
+    }
+
+    @Test
+    fun `draft edits and skips are revalidated and no preview writes rows`() {
+        val existingExercise = app.createExercise("Step-up", 2, 10, 5.0, 2.5, 1.0)
+        val existingWorkout = app.createWorkout("Basics")
+        val program = WorkoutProgram(
+            1,
+            listOf(programExercise().copy(sets = 3), programExercise("unused", "Box hold", ProgramTarget.Time(25))),
+            listOf(ProgramWorkout("  basics  ", listOf("step", "unused"), listOf("TUESDAY"))),
+        )
+        val actions = mapOf("unused" to ProgramExerciseAction.Skip)
+        assertEquals(
+            setOf("duplicate_exercise", "duplicate_workout", "program_reference"),
+            app.programs.preview(program, actions).problems.map { it.code }.toSet(),
+        )
+        assertEquals(listOf(existingExercise), app.listExercises())
+        assertEquals(listOf(existingWorkout), app.listWorkouts())
+
+        val edited = program.copy(
+            exercises = listOf(program.exercises[0].copy(name = " Slow step-up ", target = ProgramTarget.Time(30), startingWeightLb = 7.5), program.exercises[1]),
+            workouts = listOf(ProgramWorkout("Basics B", listOf("step"), listOf("WEDNESDAY"))),
+        )
+        val preview = app.programs.preview(edited, actions)
+        assertTrue(preview.problems.isEmpty())
+        assertEquals(listOf(existingExercise), app.listExercises())
+        assertEquals(listOf(existingWorkout), app.listWorkouts())
+        app.programs.importProgram(edited, actions, reviewed = preview)
+        val created = app.listExercises().last()
+        assertEquals("Slow step-up", created.name)
+        assertEquals(ExerciseTargetType.TIME, created.targetType)
+        assertEquals(30, created.durationSeconds)
+        assertEquals(7.5, created.currentWeightLb)
+        assertEquals(setOf(DayOfWeek.WEDNESDAY), app.listWorkouts().last().scheduledDays)
+    }
+
+    @Test
+    fun `validate effective membership and confirm shared weekdays without replacing schedules`() {
+        val local = app.createExercise("Step-up", 2, 10, 5.0, 2.5, 1.0)
+        val existingWorkout = app.createWorkout("Existing")
+        app.assignWorkoutToDays(existingWorkout.id, setOf(DayOfWeek.MONDAY))
+        val program = WorkoutProgram(
+            1,
+            listOf(programExercise(), programExercise("other", "Other step")),
+            listOf(ProgramWorkout("New", listOf("step", "other"), listOf("MONDAY"))),
+        )
+        val actions = mapOf("other" to ProgramExerciseAction.Reuse(local.id))
+        assertEquals("program_reference", app.programs.preview(program, actions).problems.single().code)
+
+        val preview = app.programs.preview(program)
+        assertEquals(listOf(ProgramScheduleOverlap(DayOfWeek.MONDAY, listOf("Existing"), listOf("New"))), preview.scheduleOverlaps)
+        assertEquals("program_schedule_overlap", assertFailsWith<WorkoutException> {
+            app.programs.importProgram(program, reviewed = preview)
+        }.code)
+        assertEquals(listOf(local), app.listExercises())
+        assertEquals(listOf("Existing"), app.getTodayWorkouts(DayOfWeek.MONDAY).map { it.name })
+
+        app.assignWorkoutToDays(existingWorkout.id, setOf(DayOfWeek.TUESDAY))
+        assertEquals("program_preview_changed", assertFailsWith<WorkoutException> {
+            app.programs.importProgram(program, allowScheduleOverlap = true, reviewed = preview)
+        }.code)
+        val overlapping = program.copy(workouts = listOf(ProgramWorkout("New", listOf("step", "other"), listOf("TUESDAY"))))
+        app.programs.importProgram(overlapping, allowScheduleOverlap = true)
+        assertEquals(listOf("Existing", "New"), app.getTodayWorkouts(DayOfWeek.TUESDAY).map { it.name })
+        assertEquals(listOf(local.id, app.listExercises().last().id), app.listWorkouts().last().exercises.map { it.exerciseId })
+    }
+
+    @Test
+    fun `invalid definitions and references block import without writes`() {
+        val exercise = programExercise()
+        val program = WorkoutProgram(
+            1,
+            listOf(exercise.copy(startingWeightLb = Double.POSITIVE_INFINITY)),
+            listOf(ProgramWorkout("New", listOf("not-defined"), listOf("MONDAY", "MONDAY", "FUNDAY"))),
+        )
+        assertEquals(
+            setOf("invalid_exercise", "program_reference", "program_schedule"),
+            app.programs.preview(program).problems.map { it.code }.toSet(),
+        )
+        assertFailsWith<WorkoutException> { app.programs.importProgram(program) }
+        assertFailsWith<WorkoutException> { app.programs.preview(program.copy(exercises = listOf(exercise, exercise))) }
+        assertTrue(app.listExercises().isEmpty())
+        assertTrue(app.listWorkouts().isEmpty())
+    }
+
+    private fun programExercise(
+        key: String = "step",
+        name: String = "Step-up",
+        target: ProgramTarget = ProgramTarget.Reps(10),
+    ) = ProgramExercise(key, name, 2, target, 5.0, 2.5, 1.0)
+
+    @Test
     fun `completed session increases shared exercise once`() {
         val exercise = app.createExercise("Bench Press", 3, 8, 135.0, 5.0, 5.0)
         val workout = app.createWorkout("Upper Body")

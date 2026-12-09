@@ -34,6 +34,17 @@ The stable signing key is intentionally not stored in Git. The required reposito
 
 APKs from GitHub Actions runs before stable signing used ephemeral runner keys and cannot be updated by the new key. The first stable-signed APK therefore requires a one-time uninstall/reinstall; later push artifacts will update normally.
 
+## Program document-picker smoke check
+
+Use a fresh debug installation and the [generic program](examples/workout-program-v1.json). Keep this check separate from a phone’s existing WorkoutApp data.
+
+1. Copy the sample to the test device’s Downloads folder. Open **Plans → Import program** and select it in the system picker.
+2. Edit the incoming workout’s weekday or exercise order and cancel. The Plans list should show the same records as before.
+3. Open the sample again and confirm the import. Check the workouts, weekday selections, and one rep target and one time target. Reopen the file to see exercise matches and workout-name conflicts.
+4. Use **Plans → Export program** to save JSON. Open the exported file and verify that it contains exercise definitions, workout order, and weekdays. The same file can be imported into a fresh agent database.
+
+The core and agent tests cover editable previews, conflict detection, preserved history, SQLite rollback on a late write failure, restart, and portable round-trip. A physical phone upgrade and document-provider behavior on that phone require device verification. The debug APK uses local debug signing when built without the stable signing configuration.
+
 ## Evidence boundaries
 
 The repository currently verifies business behavior, real SQLite persistence/restart, the packaged headless process, and APK compilation. It does not claim emulator/instrumentation coverage or physical-device installation until an Android runtime is available for that check.

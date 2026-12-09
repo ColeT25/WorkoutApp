@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "exercises": [
+    {
+      "key": "goblet-squat",
+      "name": "Goblet squat",
+      "sets": 3,
+      "target": { "type": "reps", "reps": 8 },
+      "startingWeightLb": 20,
+      "increaseLb": 2.5,
+      "decreaseLb": 2.5
+    },
+    {
+      "key": "forearm-plank",
+      "name": "Forearm plank",
+      "sets": 2,
+      "target": { "type": "time", "seconds": 30 },
+      "startingWeightLb": 0,
+      "increaseLb": 0,
+      "decreaseLb": 0
+    },
+    {
+      "key": "dumbbell-row",
+      "name": "Dumbbell row",
+      "sets": 3,
+      "target": { "type": "reps", "reps": 10 },
+      "startingWeightLb": 15,
+      "increaseLb": 2.5,
+      "decreaseLb": 2.5
+    }
+  ],
+  "workouts": [
+    {
+      "name": "Strength A",
+      "exerciseKeys": ["goblet-squat", "forearm-plank"],
+      "days": ["MONDAY", "THURSDAY"]
+    },
+    {
+      "name": "Strength B",
+      "exerciseKeys": ["dumbbell-row", "forearm-plank"],
+      "days": ["SATURDAY"]
+    }
+  ]
+}

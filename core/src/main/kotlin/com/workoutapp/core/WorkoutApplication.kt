@@ -12,6 +12,8 @@ class WorkoutApplication(
     private val clock: WorkoutClock = SystemWorkoutClock(),
     private val ids: IdGenerator = UuidIdGenerator(),
 ) {
+    val programs = ProgramTransfer(repository, ids)
+
     fun createExercise(
         name: String,
         setCount: Int,
@@ -80,7 +82,7 @@ class WorkoutApplication(
 
     fun createWorkout(name: String): Workout {
         ensureNoActiveSession()
-        if (name.isBlank()) throw WorkoutException("invalid_workout", "Workout name is required")
+        validateWorkoutName(name)
         if (repository.listWorkouts(includeArchived = true).any { it.name.equals(name.trim(), ignoreCase = true) }) {
             throw WorkoutException("duplicate_workout", "A workout with this name already exists")
         }
@@ -90,7 +92,7 @@ class WorkoutApplication(
     fun updateWorkout(id: String, name: String): Workout {
         ensureNoActiveSession()
         val existing = requireWorkout(id)
-        if (name.isBlank()) throw WorkoutException("invalid_workout", "Workout name is required")
+        validateWorkoutName(name)
         if (repository.listWorkouts(includeArchived = true).any {
                 it.id != id && it.name.equals(name.trim(), ignoreCase = true)
             }
@@ -375,24 +377,6 @@ class WorkoutApplication(
         .filter { it.status == SessionStatus.COMPLETED }
         .sortedWith(compareByDescending<WorkoutSession> { it.localDate }.thenByDescending { it.startedAt })
 
-    private fun validateExerciseValues(
-        name: String,
-        setCount: Int,
-        repCount: Int,
-        currentWeightLb: Double,
-        increaseLb: Double,
-        decreaseLb: Double,
-        durationSeconds: Int,
-    ) {
-        if (name.isBlank()) throw WorkoutException("invalid_exercise", "Exercise name is required")
-        if (setCount < 1) throw WorkoutException("invalid_exercise", "Set count must be at least 1")
-        if (repCount < 1) throw WorkoutException("invalid_exercise", "Rep count must be at least 1")
-        if (currentWeightLb < 0 || increaseLb < 0 || decreaseLb < 0) {
-            throw WorkoutException("invalid_exercise", "Weights and progression amounts cannot be negative")
-        }
-        if (durationSeconds < 1) throw WorkoutException("invalid_exercise", "Duration must be at least 1 second")
-    }
-
     private fun ensureNoActiveSession() {
         if (repository.listSessions().any { it.status == SessionStatus.ACTIVE }) {
             throw WorkoutException("active_session", "Plan editing is disabled during an active workout")
@@ -413,4 +397,27 @@ class WorkoutApplication(
         }
         return session
     }
+}
+
+internal fun validateExerciseValues(
+    name: String,
+    setCount: Int,
+    repCount: Int,
+    currentWeightLb: Double,
+    increaseLb: Double,
+    decreaseLb: Double,
+    durationSeconds: Int,
+) {
+    if (name.isBlank()) throw WorkoutException("invalid_exercise", "Exercise name is required")
+    if (setCount < 1) throw WorkoutException("invalid_exercise", "Set count must be at least 1")
+    if (repCount < 1) throw WorkoutException("invalid_exercise", "Rep count must be at least 1")
+    if (listOf(currentWeightLb, increaseLb, decreaseLb).any { !it.isFinite() || it < 0 }) {
+        throw WorkoutException("invalid_exercise", "Weights and progression amounts must be finite and nonnegative")
+    }
+    if (durationSeconds < 1) throw WorkoutException("invalid_exercise", "Duration must be at least 1 second")
+}
+
+
+internal fun validateWorkoutName(name: String) {
+    if (name.isBlank()) throw WorkoutException("invalid_workout", "Workout name is required")
 }

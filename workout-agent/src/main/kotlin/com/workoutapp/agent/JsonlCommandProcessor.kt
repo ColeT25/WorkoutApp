@@ -3,7 +3,10 @@ package com.workoutapp.agent
 import com.workoutapp.core.DEFAULT_DURATION_SECONDS
 import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.ProgramImportPreview
+import com.workoutapp.core.ProgramJson
 import com.workoutapp.core.WorkoutApplication
+import com.workoutapp.core.WorkoutException
 import java.time.DayOfWeek
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -93,6 +96,18 @@ class JsonlCommandProcessor(
                 note = command.optionalString("note"),
             ).toJson()
             "cancel_session" -> application.cancelSession(command.requiredString("sessionId")).toJson()
+            "export_program" -> ProgramJson.toJson(application.programs.exportProgram())
+            "preview_program", "import_program" -> {
+                val program = ProgramJson.fromJson(command["program"]
+                    ?: throw WorkoutException("invalid_program", "A program object is required"))
+                val actions = command["exerciseActions"]?.let(ProgramJson::decodeActions).orEmpty()
+                val preview = if (operation == "preview_program") {
+                    application.programs.preview(program, actions)
+                } else {
+                    application.programs.importProgram(program, actions, command.boolean("allowScheduleOverlap"))
+                }
+                preview.toJson()
+            }
             "history" -> buildJsonArray { application.history().forEach { add(it.toJson()) } }
             "state" -> buildJsonObject {
                 putJsonArray("exercises") { application.listExercises(includeArchived = true).forEach { add(it.toJson()) } }
@@ -106,6 +121,48 @@ class JsonlCommandProcessor(
             put("ok", true)
             put("op", operation)
             put("result", result)
+        }
+    }
+
+    private fun ProgramImportPreview.toJson(): JsonObject = buildJsonObject {
+        put("newExerciseCount", newExerciseCount)
+        put("reusedExerciseCount", reusedExerciseCount)
+        put("workoutCount", workoutCount)
+        putJsonArray("exercises") {
+            exercises.forEach { exercise ->
+                add(buildJsonObject {
+                    put("key", exercise.key)
+                    put("skipped", exercise.skipped)
+                    exercise.nameMatch?.let { put("nameMatch", it.toJson()) }
+                    exercise.reusedExercise?.let { put("reusedExercise", it.toJson()) }
+                    putJsonArray("differences") {
+                        exercise.differences.forEach { difference ->
+                            add(buildJsonObject {
+                                put("field", difference.field)
+                                put("incoming", difference.incoming)
+                                put("existing", difference.existing)
+                            })
+                        }
+                    }
+                })
+            }
+        }
+        putJsonArray("problems") {
+            problems.forEach { problem ->
+                add(buildJsonObject {
+                    put("code", problem.code)
+                    put("message", problem.message)
+                })
+            }
+        }
+        putJsonArray("scheduleOverlaps") {
+            scheduleOverlaps.forEach { overlap ->
+                add(buildJsonObject {
+                    put("day", overlap.day.name)
+                    put("existingWorkouts", JsonArray(overlap.existingWorkouts.map(::JsonPrimitive)))
+                    put("incomingWorkouts", JsonArray(overlap.incomingWorkouts.map(::JsonPrimitive)))
+                })
+            }
         }
     }
 
