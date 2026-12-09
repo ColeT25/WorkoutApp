@@ -1,7 +1,10 @@
 package com.workoutapp.android
 
 import android.app.Application
+import android.database.sqlite.SQLiteException
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,16 +12,28 @@ import com.workoutapp.core.DEFAULT_DURATION_SECONDS
 import com.workoutapp.core.Exercise
 import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.ProgramExerciseAction
+import com.workoutapp.core.ProgramImportPreview
+import com.workoutapp.core.ProgramJson
 import com.workoutapp.core.WorkoutApplication
+import com.workoutapp.core.WorkoutProgram
 import com.workoutapp.core.WorkoutException
 import com.workoutapp.core.WorkoutSession
 import com.workoutapp.storage.SqlWorkoutRepository
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
 import java.time.DayOfWeek
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class AppScreen {
     TODAY,
     PLANS,
+    PROGRAM_IMPORT,
     HISTORY,
     EXERCISE_FORM,
     WORKOUT_FORM,
@@ -35,13 +50,32 @@ data class WorkoutUiState(
     val editingExerciseId: String? = null,
     val editingWorkoutId: String? = null,
     val error: String? = null,
+    val notice: String? = null,
 )
+
+data class ProgramImportDraft(
+    val program: WorkoutProgram,
+    val actions: Map<String, ProgramExerciseAction> = emptyMap(),
+    val skippedWorkouts: Set<Int> = emptySet(),
+) {
+    fun selectedProgram(): WorkoutProgram = program.copy(
+        workouts = program.workouts.filterIndexed { index, _ -> index !in skippedWorkouts },
+    )
+}
+
+data class ProgramReview(val draft: ProgramImportDraft, val preview: ProgramImportPreview)
 
 class WorkoutViewModel(application: Application) : AndroidViewModel(application) {
     private val executor = AndroidSqlExecutor(application)
     private val applicationCore = WorkoutApplication(SqlWorkoutRepository(executor))
 
     var state by mutableStateOf(WorkoutUiState())
+        private set
+
+    var programReview by mutableStateOf<ProgramReview?>(null)
+        private set
+
+    var programTransferRunning by mutableStateOf(false)
         private set
 
     init {
@@ -60,7 +94,79 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun navigate(screen: AppScreen, exerciseId: String? = null, workoutId: String? = null) {
-        state = state.copy(screen = screen, editingExerciseId = exerciseId, editingWorkoutId = workoutId, error = null)
+        state = state.copy(screen = screen, editingExerciseId = exerciseId, editingWorkoutId = workoutId, error = null, notice = null)
+    }
+
+    fun previewProgram(uri: Uri) = transferDocument("Could not read the program file.") {
+        val resolver = getApplication<Application>().contentResolver
+        val document = withContext(Dispatchers.IO) {
+            val input = resolver.openInputStream(uri) ?: throw IOException("Could not open document")
+            val text = input.use { it.readProgramText() }
+            ProgramJson.decode(text.removePrefix("\uFEFF"))
+        }
+        editProgramDraft(ProgramImportDraft(document))
+        navigate(AppScreen.PROGRAM_IMPORT)
+    }
+
+    fun exportProgram(uri: Uri) = transferDocument("Could not write the program file.") {
+        val resolver = getApplication<Application>().contentResolver
+        val program = applicationCore.programs.exportProgram()
+        withContext(Dispatchers.IO) {
+            val bytes = ProgramJson.encode(program).toByteArray(Charsets.UTF_8)
+            checkProgramSize(bytes.size)
+            val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Could not open document")
+            output.use { it.write(bytes) }
+        }
+        state = state.copy(notice = "Program exported.")
+    }
+
+    fun editProgramDraft(draft: ProgramImportDraft) {
+        programReview = ProgramReview(draft, applicationCore.programs.preview(draft.selectedProgram(), draft.actions))
+    }
+
+    fun cancelProgramPreview() {
+        programReview = null
+        navigate(AppScreen.PLANS)
+    }
+
+    fun importReviewedProgram() {
+        val review = programReview ?: return
+        try {
+            val imported = applicationCore.programs.importProgram(
+                review.draft.selectedProgram(),
+                review.draft.actions,
+                allowScheduleOverlap = review.preview.scheduleOverlaps.isNotEmpty(),
+                reviewed = review.preview,
+            )
+            cancelProgramPreview()
+            refresh()
+            state = state.copy(notice = "Imported ${imported.workoutCount} workouts and ${imported.newExerciseCount} new exercises.")
+        } catch (error: WorkoutException) {
+            editProgramDraft(review.draft)
+            state = state.copy(error = error.message)
+        } catch (_: SQLiteException) {
+            state = state.copy(error = "Could not save the program. Try importing again.")
+        }
+    }
+
+    private fun transferDocument(fileError: String, action: suspend () -> Unit) {
+        if (programTransferRunning) return
+        programTransferRunning = true
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (error: WorkoutException) {
+                state = state.copy(error = error.message)
+            } catch (_: IOException) {
+                state = state.copy(error = fileError)
+            } catch (_: SecurityException) {
+                state = state.copy(error = fileError)
+            } catch (_: SQLiteException) {
+                state = state.copy(error = "Could not read local plans.")
+            } finally {
+                programTransferRunning = false
+            }
+        }
     }
 
     fun createExercise(name: String, sets: Int, reps: Int, weightLb: Double, increaseLb: Double, decreaseLb: Double, targetType: ExerciseTargetType = ExerciseTargetType.REPS, durationSeconds: Int = DEFAULT_DURATION_SECONDS) = runAction {
@@ -126,8 +232,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         navigate(AppScreen.TODAY)
     }
 
-    fun clearError() {
-        state = state.copy(error = null)
+    fun clearMessage() {
+        state = state.copy(error = null, notice = null)
     }
 
     override fun onCleared() {
@@ -147,4 +253,22 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         }
         return false
     }
+}
+
+private const val MAX_PROGRAM_BYTES = 2 * 1024 * 1024
+
+private fun checkProgramSize(size: Int) {
+    if (size > MAX_PROGRAM_BYTES) throw WorkoutException("program_size", "Program files must be 2 MB or smaller.")
+}
+
+private fun InputStream.readProgramText(): String {
+    val bytes = ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (true) {
+        val count = read(buffer)
+        if (count == -1) break
+        checkProgramSize(bytes.size() + count)
+        bytes.write(buffer, 0, count)
+    }
+    return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
 }

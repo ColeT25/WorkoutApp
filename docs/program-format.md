@@ -1,0 +1,37 @@
+# Workout program JSON v1
+
+A program is a UTF-8 JSON document with `version` set to the integer `1`, an `exercises` array, and a `workouts` array. Each array can be empty. All listed fields are required, and the importer rejects unrecognized fields and versions. See the [generic sample program](examples/workout-program-v1.json).
+
+## Exercise definitions
+
+| Field | Value |
+| --- | --- |
+| `key` | Unique nonblank string within the file. Keys are case-sensitive and independent of database IDs. |
+| `name` | Nonblank display name. Leading and trailing whitespace is removed on import. |
+| `sets` | Positive integer. |
+| `target` | Object with `type` set to `"reps"` and a positive integer `reps`, or `"time"` and a positive integer `seconds`. Each target applies to every set. |
+| `startingWeightLb` | Finite nonnegative number in pounds. |
+| `increaseLb`, `decreaseLb` | Finite nonnegative progression amounts in pounds. |
+
+The `target.type` discriminator lets a future version add new target shapes. A v1 document supplies one fixed target per exercise. When switching modes after import, the other mode starts at one rep or 60 seconds.
+
+## Workouts
+
+| Field | Value |
+| --- | --- |
+| `name` | Nonblank display name. Leading and trailing whitespace is removed on import. |
+| `exerciseKeys` | Array of exercise keys in execution order. Every key must resolve, and each effective exercise can appear only once in a workout. A shared exercise can appear in multiple workouts. |
+| `days` | Array of weekday names from `"MONDAY"` through `"SUNDAY"`. Each name may appear once per workout. An empty array leaves the workout unscheduled. |
+
+## Import and export on Android
+
+1. Open **Plans → Import program** and choose a JSON file in Android’s document picker.
+2. Review the draft and resolve any flagged problems. **Edit** changes an incoming exercise’s name, target, weight, or progression, or a workout’s name, membership, order, or weekdays. **Map** shows the differences from a selected local exercise before you choose to reuse it.
+3. **Skip** leaves an item out of the import. If a workout references a skipped exercise, remove the reference, restore the exercise, or skip that workout. Duplicate workout names require renaming or skipping. Name checks are case-insensitive and include archived items.
+4. Confirm with **Import program**. If multiple workouts would share a weekday, the preview lists the affected workouts and offers **Import with overlaps** to keep all assignments. **Cancel** discards the draft. Confirming revalidates the draft in a single transaction before saving.
+
+An exact match reuses the active local exercise when the name and all portable settings agree. Mapping reuses the selected local exercise and its settings. Editing the incoming definition lets you give it a separate name and create it. An archived exercise can cause a name conflict and is unavailable for reuse. Imports require the active workout session to be finished or cancelled.
+
+**Plans → Export program** saves active exercise definitions and workouts, their order, and weekday assignments. The exported starting weight is the exercise’s current planned weight. Export uses exercise names as portable keys, so an exported key is stable while the exercise name stays the same. Hand-authored keys can be any unique nonblank strings. The app exports a new set of keys from names when saving a document.
+
+The export excludes archived records, database IDs, session history, outcomes, notes, and timestamps. Both actions use local app storage and the chosen document. Android accepts program files up to 2 MiB. See the [headless commands](headless-agent.md#program-import-and-export).

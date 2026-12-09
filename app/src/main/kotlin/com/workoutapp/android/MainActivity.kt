@@ -2,6 +2,9 @@ package com.workoutapp.android
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
@@ -95,16 +98,42 @@ private fun WorkoutApp(viewModel: WorkoutViewModel) {
     val state = viewModel.state
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(state.error) {
-        state.error?.let {
+    val openProgram = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::previewProgram)
+    }
+    val saveProgram = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(viewModel::exportProgram)
+    }
+    BackHandler(state.screen == AppScreen.PROGRAM_IMPORT, onBack = viewModel::cancelProgramPreview)
+
+    val message = state.error ?: state.notice
+    LaunchedEffect(message) {
+        message?.let {
             snackbarHostState.showSnackbar(it)
-            viewModel.clearError()
+            viewModel.clearMessage()
         }
     }
 
     when (state.screen) {
         AppScreen.TODAY -> MainScaffold(viewModel, AppScreen.TODAY, snackbarHostState) { TodayScreen(state, viewModel) }
-        AppScreen.PLANS -> MainScaffold(viewModel, AppScreen.PLANS, snackbarHostState) { PlansScreen(state, viewModel) }
+        AppScreen.PLANS -> MainScaffold(viewModel, AppScreen.PLANS, snackbarHostState) {
+            PlansScreen(
+                state,
+                viewModel,
+                onImport = { openProgram.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                onExport = { saveProgram.launch("workout-program.json") },
+            )
+        }
+        AppScreen.PROGRAM_IMPORT -> FormScaffold(
+            snackbarHostState,
+            "Review program",
+            backLabel = "Cancel",
+            onBack = viewModel::cancelProgramPreview,
+        ) {
+            viewModel.programReview?.let {
+                ProgramImportScreen(it, state.exercises, viewModel::editProgramDraft, viewModel::importReviewedProgram)
+            }
+        }
         AppScreen.HISTORY -> MainScaffold(viewModel, AppScreen.HISTORY, snackbarHostState) { HistoryScreen(state) }
         AppScreen.EXERCISE_FORM -> FormScaffold(
             snackbarHostState,
@@ -163,13 +192,14 @@ private fun FormScaffold(
     snackbarHostState: SnackbarHostState,
     title: String,
     onBack: () -> Unit,
+    backLabel: String = "Back",
     content: @Composable () -> Unit,
 ) {
     Scaffold(
         topBar = {
             androidx.compose.material3.TopAppBar(
                 title = { Text(title) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { TextButton(onClick = onBack) { Text(backLabel) } },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -321,7 +351,12 @@ private fun WorkoutStartDialog(
 }
 
 @Composable
-private fun PlansScreen(state: WorkoutUiState, viewModel: WorkoutViewModel) {
+private fun PlansScreen(
+    state: WorkoutUiState,
+    viewModel: WorkoutViewModel,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
+) {
     var workoutToStart by remember { mutableStateOf<Workout?>(null) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -338,6 +373,20 @@ private fun PlansScreen(state: WorkoutUiState, viewModel: WorkoutViewModel) {
                     IconButton(onClick = { viewModel.navigate(AppScreen.EXERCISE_FORM) }) { Icon(Icons.Default.Add, "New exercise") }
                     IconButton(onClick = { viewModel.navigate(AppScreen.WORKOUT_FORM) }) { Icon(Icons.Default.CalendarMonth, "New workout") }
                 }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onImport,
+                    enabled = state.activeSession == null && !viewModel.programTransferRunning,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Import program") }
+                OutlinedButton(
+                    onClick = onExport,
+                    enabled = !viewModel.programTransferRunning,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Export program") }
             }
         }
         item { Text("Workouts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold) }

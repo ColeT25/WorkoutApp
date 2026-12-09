@@ -25,6 +25,7 @@ create_workout, update_workout, archive_workout, list_workouts
 add_exercise, remove_exercise, reorder_exercises, schedule_workout
 today, start_session, add_session_exercise, remove_session_exercise, get_session, mark_exercise, set_session_note
 finish_session, cancel_session, history, state
+export_program, preview_program, import_program
 ```
 
 `start_session` accepts an optional `substitutions` object whose keys are planned exercise IDs and whose values are performed exercise IDs. These substitutions are validated and snapshotted when the session starts; they never modify the workout template.
@@ -52,6 +53,19 @@ Validation and domain failures are structured too:
 
 ```json
 {"ok":false,"code":"incomplete_session","error":"Every exercise must have an outcome before finishing"}
+```
+
+## Program import and export
+
+`export_program` returns a portable v1 program in `result`. To import a saved file, put its JSON object in the `program` field of a `preview_program` or `import_program` command and send the command on one line. See the [format and generic sample](program-format.md).
+
+`preview_program` reports the counts, matches, field differences, blocking problems, and schedule overlaps without writing anything. Edit the `program` object and preview again to revise names, settings, membership, order, or schedule. Omit a workout to skip it. To resolve an exercise explicitly, pass an `exerciseActions` object keyed by incoming exercise key. Use `{"type":"reuse","exerciseId":"<local ID>"}` to keep an active local exercise and its settings, or `{"type":"skip"}` to omit the incoming exercise. Local IDs in this command are available from `list_exercises` or the preview’s `nameMatch` and stay outside the portable file.
+
+Send the edited program and actions to `import_program` to confirm. The import revalidates against the current database and saves atomically. If the preview reports weekday overlaps you want to keep, include `"allowScheduleOverlap":true`. Leaving that field unset blocks imports with overlaps.
+
+```jsonl
+{"op":"export_program"}
+{"op":"preview_program","program":{"version":1,"exercises":[],"workouts":[]}}
 ```
 
 ## Useful agent workflow

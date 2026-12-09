@@ -1,0 +1,170 @@
+package com.workoutapp.core
+
+import java.time.DayOfWeek
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+
+const val PROGRAM_VERSION = 1
+
+@Serializable
+data class WorkoutProgram(
+    val version: Int,
+    val exercises: List<ProgramExercise>,
+    val workouts: List<ProgramWorkout>,
+)
+
+@Serializable
+data class ProgramExercise(
+    val key: String,
+    val name: String,
+    val sets: Int,
+    val target: ProgramTarget,
+    val startingWeightLb: Double,
+    val increaseLb: Double,
+    val decreaseLb: Double,
+) {
+    internal fun toExercise(id: String) = Exercise(
+        id = id,
+        name = name.trim(),
+        setCount = sets,
+        repCount = (target as? ProgramTarget.Reps)?.reps ?: 1,
+        currentWeightLb = startingWeightLb,
+        increaseLb = increaseLb,
+        decreaseLb = decreaseLb,
+        targetType = if (target is ProgramTarget.Time) ExerciseTargetType.TIME else ExerciseTargetType.REPS,
+        durationSeconds = (target as? ProgramTarget.Time)?.seconds ?: DEFAULT_DURATION_SECONDS,
+    )
+}
+
+@Serializable
+sealed interface ProgramTarget {
+    @Serializable
+    @SerialName("reps")
+    data class Reps(val reps: Int) : ProgramTarget
+
+    @Serializable
+    @SerialName("time")
+    data class Time(val seconds: Int) : ProgramTarget
+}
+
+@Serializable
+data class ProgramWorkout(
+    val name: String,
+    val exerciseKeys: List<String>,
+    val days: List<String>,
+)
+
+@Serializable
+sealed interface ProgramExerciseAction {
+    @Serializable
+    @SerialName("reuse")
+    data class Reuse(val exerciseId: String) : ProgramExerciseAction
+
+    @Serializable
+    @SerialName("skip")
+    data object Skip : ProgramExerciseAction
+}
+
+data class ProgramImportProblem(val code: String, val message: String)
+
+data class ProgramFieldDifference(val field: String, val incoming: String, val existing: String)
+
+data class ProgramExercisePreview(
+    val key: String,
+    val nameMatch: Exercise?,
+    val reusedExercise: Exercise?,
+    val skipped: Boolean,
+    val differences: List<ProgramFieldDifference>,
+)
+
+data class ProgramScheduleOverlap(val day: DayOfWeek, val existingWorkouts: List<String>, val incomingWorkouts: List<String>)
+
+data class ProgramImportPreview(
+    val exercises: List<ProgramExercisePreview>,
+    val workoutCount: Int,
+    val problems: List<ProgramImportProblem>,
+    val scheduleOverlaps: List<ProgramScheduleOverlap>,
+) {
+    val newExerciseCount: Int get() = exercises.count { !it.skipped && it.reusedExercise == null }
+    val reusedExerciseCount: Int get() = exercises.count { it.reusedExercise != null }
+}
+
+object ProgramJson {
+    private val json = Json { prettyPrint = true }
+
+    fun decode(text: String): WorkoutProgram = decodeJson { fromJson(json.parseToJsonElement(text)) }
+
+    fun encode(program: WorkoutProgram): String = encodeJson {
+        json.encodeToString(WorkoutProgram.serializer(), program)
+    }
+
+    fun fromJson(element: JsonElement): WorkoutProgram = decodeJson {
+        val objectValue = element as? JsonObject
+            ?: throw WorkoutException("invalid_program", "The program must be a JSON object")
+        val version = (objectValue["version"] as? JsonPrimitive)
+            ?.takeUnless { it.isString }?.intOrNull
+            ?: throw WorkoutException("invalid_program", "Program version must be an integer")
+        requireProgramVersion(version)
+        (objectValue["exercises"] as? JsonArray)?.forEachIndexed { index, item ->
+            val exercise = item as? JsonObject ?: return@forEachIndexed
+            exercise.rejectQuotedNumbers("exercises[$index]", "sets", "startingWeightLb", "increaseLb", "decreaseLb")
+            (exercise["target"] as? JsonObject)?.rejectQuotedNumbers("exercises[$index].target", "reps", "seconds")
+        }
+        json.decodeFromJsonElement(WorkoutProgram.serializer(), objectValue)
+    }
+
+    fun toJson(program: WorkoutProgram): JsonObject = encodeJson {
+        json.encodeToJsonElement(WorkoutProgram.serializer(), program) as JsonObject
+    }
+
+    fun decodeActions(element: JsonElement): Map<String, ProgramExerciseAction> = decodeJson {
+        (element as? JsonObject ?: throw WorkoutException("invalid_program", "Exercise actions must be an object"))
+            .mapValues { (_, action) -> json.decodeFromJsonElement(ProgramExerciseAction.serializer(), action) }
+    }
+
+    private fun JsonObject.rejectQuotedNumbers(path: String, vararg fields: String) {
+        val field = fields.firstOrNull { (get(it) as? JsonPrimitive)?.isString == true }
+        if (field != null) {
+            throw WorkoutException("invalid_program", "Expected a JSON number for $path.$field")
+        }
+    }
+
+    private inline fun <T> encodeJson(encode: () -> T): T = try {
+        encode()
+    } catch (_: SerializationException) {
+        throw WorkoutException("invalid_program", "A local plan contains a value that cannot be exported")
+    }
+
+    private inline fun <T> decodeJson(decode: () -> T): T = try {
+        decode()
+    } catch (error: SerializationException) {
+        val detail = error.message?.lineSequence()?.firstOrNull()?.substringBefore(" at path: $")?.take(180)
+        throw WorkoutException("invalid_program", detail ?: "Invalid program JSON")
+    }
+}
+
+internal fun requireProgramVersion(version: Int) {
+    if (version != PROGRAM_VERSION) {
+        throw WorkoutException("unsupported_program_version", "Program version $version is not supported")
+    }
+}
+
+internal fun Exercise.toProgramExercise() = ProgramExercise(
+    key = name,
+    name = name,
+    sets = setCount,
+    target = when (targetType) {
+        ExerciseTargetType.REPS -> ProgramTarget.Reps(repCount)
+        ExerciseTargetType.TIME -> ProgramTarget.Time(durationSeconds)
+    },
+    startingWeightLb = currentWeightLb,
+    increaseLb = increaseLb,
+    decreaseLb = decreaseLb,
+)

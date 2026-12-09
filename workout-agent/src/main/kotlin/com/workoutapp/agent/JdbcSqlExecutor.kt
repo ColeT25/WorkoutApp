@@ -44,7 +44,17 @@ class JdbcSqlExecutor(
     }
 
     override fun <T> transaction(block: () -> T): T {
-        val previousAutoCommit = connection.autoCommit
+        if (!connection.autoCommit) {
+            val savepoint = connection.setSavepoint()
+            return try {
+                block()
+            } catch (error: Throwable) {
+                connection.rollback(savepoint)
+                throw error
+            } finally {
+                connection.releaseSavepoint(savepoint)
+            }
+        }
         connection.autoCommit = false
         return try {
             block().also { connection.commit() }
@@ -52,7 +62,7 @@ class JdbcSqlExecutor(
             connection.rollback()
             throw error
         } finally {
-            connection.autoCommit = previousAutoCommit
+            connection.autoCommit = true
         }
     }
 
