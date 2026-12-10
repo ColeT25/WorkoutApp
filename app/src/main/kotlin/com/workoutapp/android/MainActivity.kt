@@ -71,12 +71,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import com.workoutapp.core.DEFAULT_DURATION_SECONDS
 import com.workoutapp.core.Exercise
 import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
 import com.workoutapp.core.SessionExercise
+import com.workoutapp.core.TargetSide
 import com.workoutapp.core.Workout
 import com.workoutapp.core.WorkoutSession
+import com.workoutapp.core.targetDescription
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -496,7 +499,11 @@ private fun HistoryCard(session: WorkoutSession) {
             }
             Text("${session.exercises.size} exercises", color = MaterialTheme.colorScheme.onSurfaceVariant)
             session.exercises.forEach { entry ->
-                val status = entry.outcome?.name?.lowercase()?.replace('_', ' ') ?: "unknown"
+                val status = when (entry.upperRepTargetReached) {
+                    true -> "completed at upper target"
+                    false -> "completed within range"
+                    null -> entry.outcome?.name?.lowercase()?.replace('_', ' ') ?: "unknown"
+                }
                 Text("${entry.performedExerciseName}  ·  ${entry.targetSummary()}  ·  $status", style = MaterialTheme.typography.bodySmall)
             }
             if (session.note.isNotBlank()) Text(session.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -510,6 +517,9 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var sets by remember(existing?.id) { mutableStateOf(existing?.setCount?.toString() ?: "3") }
     var reps by remember(existing?.id) { mutableStateOf(existing?.repCount?.toString() ?: "8") }
+    var maxReps by remember(existing?.id) { mutableStateOf(existing?.maxRepCount?.toString().orEmpty()) }
+    var isRange by remember(existing?.id) { mutableStateOf(existing?.maxRepCount != null) }
+    var targetSide by remember(existing?.id) { mutableStateOf(existing?.targetSide ?: TargetSide.BILATERAL) }
     var seconds by remember(existing?.id) { mutableStateOf(existing?.durationSeconds?.toString() ?: "60") }
     var targetType by remember(existing?.id) { mutableStateOf(existing?.targetType ?: ExerciseTargetType.REPS) }
     var weight by remember(existing?.id) { mutableStateOf(existing?.currentWeightLb?.prettyLb() ?: "0") }
@@ -521,17 +531,21 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
         Text("Settings are shared everywhere this exercise is used.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Target", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = targetType == ExerciseTargetType.REPS, onClick = { targetType = ExerciseTargetType.REPS }, label = { Text("Reps") })
-            FilterChip(selected = targetType == ExerciseTargetType.TIME, onClick = { targetType = ExerciseTargetType.TIME }, label = { Text("Time") })
+        TargetTypePicker(targetType == ExerciseTargetType.TIME, isRange) { timed, range ->
+            targetType = if (timed) ExerciseTargetType.TIME else ExerciseTargetType.REPS
+            isRange = range
         }
+        TargetSidePicker(targetSide) { targetSide = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             NumberField("Sets", sets, { sets = it }, Modifier.weight(1f))
             if (targetType == ExerciseTargetType.REPS) {
-                NumberField("Reps", reps, { reps = it }, Modifier.weight(1f))
+                NumberField(if (isRange) "Minimum reps" else "Reps", reps, { reps = it }, Modifier.weight(1f))
             } else {
                 NumberField("Seconds per set", seconds, { seconds = it }, Modifier.weight(1f))
             }
+        }
+        if (isRange) {
+            NumberField("Maximum reps", maxReps, { maxReps = it }, Modifier.fillMaxWidth())
         }
         NumberField("Current weight (lb)", weight, { weight = it }, Modifier.fillMaxWidth())
         Text("Progressive overload", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -542,13 +556,15 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
         Button(
             onClick = {
                 val parsedSets = sets.toIntOrNull() ?: 0
-                val parsedReps = reps.toIntOrNull() ?: 0
-                val parsedSeconds = seconds.toIntOrNull() ?: 0
+                val parsedReps = reps.toIntOrNull()?.takeIf { it > 0 } ?: if (targetType == ExerciseTargetType.REPS) 0 else 1
+                val parsedMax = if (isRange) maxReps.toIntOrNull() ?: 0 else null
+                val parsedSeconds = seconds.toIntOrNull()?.takeIf { it > 0 }
+                    ?: if (targetType == ExerciseTargetType.TIME) 0 else DEFAULT_DURATION_SECONDS
                 val parsedWeight = weight.toDoubleOrNull() ?: -1.0
                 val parsedIncrease = increase.toDoubleOrNull() ?: -1.0
                 val parsedDecrease = decrease.toDoubleOrNull() ?: -1.0
-                if (existing == null) viewModel.createExercise(name, parsedSets, parsedReps, parsedWeight, parsedIncrease, parsedDecrease, targetType, parsedSeconds)
-                else viewModel.updateExercise(existing.id, name, parsedSets, parsedReps, parsedWeight, parsedIncrease, parsedDecrease, targetType, parsedSeconds)
+                if (existing == null) viewModel.createExercise(name, parsedSets, parsedReps, parsedWeight, parsedIncrease, parsedDecrease, targetType, parsedSeconds, parsedMax, targetSide)
+                else viewModel.updateExercise(existing.id, name, parsedSets, parsedReps, parsedWeight, parsedIncrease, parsedDecrease, targetType, parsedSeconds, parsedMax, targetSide)
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -665,7 +681,9 @@ private fun ActiveSessionScreen(state: WorkoutUiState, viewModel: WorkoutViewMod
             SessionExerciseCard(
                 entry = entry,
                 onEdit = { viewModel.navigate(AppScreen.EXERCISE_FORM, exerciseId = entry.performedExerciseId) },
-                onMark = { outcome, note -> viewModel.markExercise(session.id, entry.plannedExerciseId, outcome, note) },
+                onMark = { outcome, note, upperReached ->
+                    viewModel.markExercise(session.id, entry.plannedExerciseId, outcome, note, upperReached)
+                },
                 onRemove = { exerciseToRemove = entry },
             )
         }
@@ -761,7 +779,7 @@ private fun SessionExercisePickerDialog(
 private fun SessionExerciseCard(
     entry: SessionExercise,
     onEdit: () -> Unit,
-    onMark: (ExerciseOutcome, String) -> Unit,
+    onMark: (ExerciseOutcome, String, Boolean?) -> Unit,
     onRemove: () -> Unit,
 ) {
     var note by remember(entry.id) { mutableStateOf(entry.note) }
@@ -771,7 +789,15 @@ private fun SessionExerciseCard(
                 Column(Modifier.weight(1f)) {
                     Text(entry.performedExerciseName, fontWeight = FontWeight.Bold)
                     if (entry.performedExerciseId != entry.plannedExerciseId) {
-                        Text("Planned: ${entry.plannedExerciseName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val planned = targetDescription(
+                            entry.plannedTargetType, entry.plannedRepCount, entry.plannedMaxRepCount,
+                            entry.plannedDurationSeconds, entry.plannedTargetSide,
+                        )
+                        Text(
+                            "Planned: ${entry.plannedExerciseName} · ${entry.plannedSetCount} sets × $planned",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     if (entry.isAdHoc) {
                         Text("Added for this session", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -782,10 +808,38 @@ private fun SessionExerciseCard(
                     Icon(Icons.Default.Edit, contentDescription = "Edit exercise")
                 }
             }
+            val bothSides = entry.performedTargetSide == TargetSide.PER_SIDE
+            val maxReps = entry.performedMaxRepCount
+            val completed = entry.outcome == ExerciseOutcome.COMPLETED
+            if (maxReps != null) {
+                val side = if (bothSides) " on each side" else ""
+                Text(
+                    "Complete at least ${entry.performedRepCount} reps in every set$side. Reach $maxReps in every set$side to increase weight.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutcomeButton("Within range", completed && entry.upperRepTargetReached == false, MaterialTheme.colorScheme.primaryContainer) {
+                        onMark(ExerciseOutcome.COMPLETED, note, false)
+                    }
+                    OutcomeButton("Upper target reached", completed && entry.upperRepTargetReached == true, MaterialTheme.colorScheme.primaryContainer) {
+                        onMark(ExerciseOutcome.COMPLETED, note, true)
+                    }
+                }
+            } else if (bothSides) {
+                Text("Complete the target on both sides in every set.", style = MaterialTheme.typography.bodySmall)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutcomeButton("Completed", entry.outcome == ExerciseOutcome.COMPLETED, MaterialTheme.colorScheme.primaryContainer) { onMark(ExerciseOutcome.COMPLETED, note) }
-                OutcomeButton("Too hard", entry.outcome == ExerciseOutcome.TOO_HARD, Color(0xFFFFF1D8)) { onMark(ExerciseOutcome.TOO_HARD, note) }
-                OutcomeButton("Not completed", entry.outcome == ExerciseOutcome.NOT_COMPLETED, MaterialTheme.colorScheme.surfaceVariant) { onMark(ExerciseOutcome.NOT_COMPLETED, note) }
+                if (maxReps == null) {
+                    OutcomeButton("Completed", completed, MaterialTheme.colorScheme.primaryContainer) {
+                        onMark(ExerciseOutcome.COMPLETED, note, null)
+                    }
+                }
+                OutcomeButton("Too hard", entry.outcome == ExerciseOutcome.TOO_HARD, Color(0xFFFFF1D8)) {
+                    onMark(ExerciseOutcome.TOO_HARD, note, null)
+                }
+                OutcomeButton("Not completed", entry.outcome == ExerciseOutcome.NOT_COMPLETED, MaterialTheme.colorScheme.surfaceVariant) {
+                    onMark(ExerciseOutcome.NOT_COMPLETED, note, null)
+                }
             }
             OutlinedTextField(note, { note = it }, label = { Text("Exercise notes") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
             if (entry.isAdHoc) {
@@ -809,6 +863,23 @@ private fun FormColumn(content: @Composable ColumnScope.() -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
         content = content,
     )
+}
+
+@Composable
+internal fun TargetTypePicker(isTimed: Boolean, isRange: Boolean, onPick: (Boolean, Boolean) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(!isTimed && !isRange, { onPick(false, false) }, label = { Text("Reps") })
+        FilterChip(isRange, { onPick(false, true) }, label = { Text("Rep range") })
+        FilterChip(isTimed, { onPick(true, false) }, label = { Text("Time") })
+    }
+}
+
+@Composable
+internal fun TargetSidePicker(side: TargetSide, onPick: (TargetSide) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(side == TargetSide.BILATERAL, { onPick(TargetSide.BILATERAL) }, label = { Text("Bilateral") })
+        FilterChip(side == TargetSide.PER_SIDE, { onPick(TargetSide.PER_SIDE) }, label = { Text("Per side") })
+    }
 }
 
 @Composable
@@ -848,11 +919,13 @@ private fun <T> List<T>.swap(first: Int, second: Int): List<T> = toMutableList()
 private fun Double.prettyLb(): String = if (this % 1.0 == 0.0) toInt().toString() else "%.2f".format(this).trimEnd('0').trimEnd('.')
 
 private fun Exercise.targetSummary(): String {
-    val target = if (targetType == ExerciseTargetType.TIME) "$durationSeconds sec" else "$repCount reps"
+    val target = targetDescription(targetType, repCount, maxRepCount, durationSeconds, targetSide)
     return "$setCount sets × $target  ·  ${currentWeightLb.prettyLb()} lb"
 }
 
 private fun SessionExercise.targetSummary(): String {
-    val target = if (performedTargetType == ExerciseTargetType.TIME) "$performedDurationSeconds sec" else "$performedRepCount reps"
+    val target = targetDescription(
+        performedTargetType, performedRepCount, performedMaxRepCount, performedDurationSeconds, performedTargetSide,
+    )
     return "$performedSetCount sets × $target  ·  ${performedWeightLb.prettyLb()} lb"
 }

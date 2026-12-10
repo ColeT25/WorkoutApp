@@ -40,7 +40,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Run JVM tests
-        run: bash ./gradlew :core:test :workout-agent:test --no-daemon
+        run: bash ./gradlew :core:test :storage:test :workout-agent:test --no-daemon
 
       - name: Build debug APK
         run: bash ./gradlew :app:assembleDebug --no-daemon -PversionCode=$((GITHUB_RUN_NUMBER + 1))

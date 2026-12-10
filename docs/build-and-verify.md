@@ -5,7 +5,7 @@
 The fast verification layers are:
 
 ```powershell
-./gradlew.bat :core:test :workout-agent:test --no-daemon
+./gradlew.bat :core:test :storage:test :workout-agent:test --no-daemon
 ./gradlew.bat :app:assembleDebug --no-daemon
 ```
 
@@ -45,6 +45,13 @@ Use a fresh debug installation and the [generic program](examples/workout-progra
 
 The core and agent tests cover editable previews, conflict detection, preserved history, SQLite rollback on a late write failure, restart, and portable round-trip. A physical phone upgrade and document-provider behavior on that phone require device verification. The debug APK uses local debug signing when built without the stable signing configuration.
 
-## Evidence boundaries
+## Rep range and per-side smoke check
 
-The repository currently verifies business behavior, real SQLite persistence/restart, the packaged headless process, and APK compilation. It does not claim emulator/instrumentation coverage or physical-device installation until an Android runtime is available for that check.
+Use an isolated debug installation and generic exercises.
+
+1. Create a three-set per-side rep range of 8–12 with a positive increase, and a two-set per-side timed hold. Add both to a workout.
+2. Check that the active workout lists three sets of 8–12 reps per side and two sets of the hold duration per side. Mark the range **Within range** and the hold **Completed**, then finish. Confirm that only the hold’s weight increased.
+3. Start a second session and mark the range **Upper target reached**. Finish and confirm that the range’s weight increased exactly once. Check that History distinguishes the two outcomes and retains the original targets after you edit the plan.
+4. Export the program, use Android’s document picker to reopen it in import preview, and check both targets. Import the document into an empty headless database and compare its export.
+
+The JVM checks cover progression, SQLite persistence and restart, legacy schema upgrades, and program transfer. The debug APK uses local signing unless stable signing is configured. Verify details of the physical phone’s document provider and stable-signed in-place updates on a test device.

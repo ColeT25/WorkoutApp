@@ -106,7 +106,7 @@ class ProgramTransfer internal constructor(
                 try {
                     validateExerciseValues(
                         incoming.name, incoming.setCount, incoming.repCount, incoming.currentWeightLb,
-                        incoming.increaseLb, incoming.decreaseLb, incoming.durationSeconds,
+                        incoming.increaseLb, incoming.decreaseLb, incoming.durationSeconds, incoming.targetType, incoming.maxRepCount,
                     )
                 } catch (error: WorkoutException) {
                     problems += ProgramImportProblem(error.code, "Exercise \"$name\": ${error.message}")
@@ -181,14 +181,9 @@ fun ProgramExercise.differencesFrom(exercise: Exercise): List<ProgramFieldDiffer
         }
         compare("Name", name.trim(), local.name)
         compare("Sets", sets, local.sets)
-        compare("Target", target.displayValue(), local.target.displayValue())
+        compare("Target", target.description(), local.target.description())
         compare("Weight (lb)", startingWeightLb, local.startingWeightLb)
         compare("Increase (lb)", increaseLb, local.increaseLb)
         compare("Decrease (lb)", decreaseLb, local.decreaseLb)
     }
-}
-
-private fun ProgramTarget.displayValue() = when (this) {
-    is ProgramTarget.Reps -> "$reps reps"
-    is ProgramTarget.Time -> "$seconds sec"
 }

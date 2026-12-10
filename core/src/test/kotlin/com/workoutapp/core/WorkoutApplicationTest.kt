@@ -175,6 +175,41 @@ class WorkoutApplicationTest {
         assertTrue(app.listWorkouts().isEmpty())
     }
 
+    @Test
+    fun `rep ranges require positive increasing bounds and belong to rep targets`() {
+        listOf(0 to 10, 8 to 7, 8 to 8).forEach { (min, max) ->
+            val program = WorkoutProgram(1, listOf(programExercise(target = ProgramTarget.RepRange(min, max))), emptyList())
+            assertEquals("invalid_exercise", app.programs.preview(program).problems.single().code)
+            assertEquals("invalid_exercise", assertFailsWith<WorkoutException> {
+                app.createExercise("Step-up", 2, min, 0.0, 0.0, 0.0, maxRepCount = max)
+            }.code)
+        }
+        assertEquals("invalid_exercise", assertFailsWith<WorkoutException> {
+            app.createExercise("Hold", 2, 1, 0.0, 0.0, 0.0, ExerciseTargetType.TIME, 30, maxRepCount = 12)
+        }.code)
+        val exercise = app.createExercise("Step-up", 2, 8, 0.0, 0.0, 0.0)
+        assertFailsWith<WorkoutException> {
+            app.updateExercise(exercise.id, exercise.name, 2, 8, 0.0, 0.0, 0.0, maxRepCount = 7)
+        }
+        assertEquals(exercise, app.listExercises().single())
+    }
+
+    @Test
+    fun `matching a program compares both range bounds and target side`() {
+        val exercise = app.createExercise("Step-up", 2, 8, 5.0, 2.5, 1.0, maxRepCount = 12, targetSide = TargetSide.PER_SIDE)
+        val matching = WorkoutProgram(
+            1, listOf(programExercise(target = ProgramTarget.RepRange(8, 12, TargetSide.PER_SIDE))), emptyList(),
+        )
+        assertEquals(exercise, app.programs.preview(matching).exercises.single().reusedExercise)
+        listOf(ProgramTarget.RepRange(8, 10, TargetSide.PER_SIDE), ProgramTarget.RepRange(8, 12)).forEach { target ->
+            val incoming = matching.copy(exercises = listOf(programExercise(target = target)))
+            val preview = app.programs.preview(incoming)
+            assertEquals("duplicate_exercise", preview.problems.single().code)
+            assertEquals(null, preview.exercises.single().reusedExercise)
+            assertEquals("Target", preview.exercises.single().differences.single().field)
+        }
+    }
+
     private fun programExercise(
         key: String = "step",
         name: String = "Step-up",

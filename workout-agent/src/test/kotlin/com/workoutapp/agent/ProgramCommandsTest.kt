@@ -124,6 +124,46 @@ class ProgramCommandsTest {
         }
     }
 
+    @Test
+    fun `rep ranges and per-side holds survive preview import and portable round trip`() {
+        val directory = Files.createTempDirectory("workoutapp-target-round-trip")
+        try {
+            val mixed = Json.parseToJsonElement(sample.toString()
+                .replace(""""type":"reps","reps":12""", """"type":"rep_range","minReps":8,"maxReps":12,"side":"PER_SIDE"""")
+                .replace(""""type":"time","seconds":40""", """"type":"time","seconds":40,"side":"PER_SIDE""""))
+                .jsonObject
+            val exported = JdbcSqlExecutor(directory.resolve("source.db")).use { executor ->
+                val agent = JsonlCommandProcessor(WorkoutApplication(SqlWorkoutRepository(executor)))
+                val invalid = Json.parseToJsonElement(mixed.toString().replace(""""minReps":8""", """"minReps":"8"""")).jsonObject
+                assertEquals("invalid_program", assertFailsWith<WorkoutException> {
+                    agent.result("preview_program", invalid)
+                }.code)
+                val preview = agent.result("preview_program", mixed).jsonObject
+                assertTrue(preview.getValue("problems").jsonArray.isEmpty())
+                assertTrue(agent.result("list_exercises").jsonArray.isEmpty())
+                agent.result("import_program", mixed)
+                agent.result("export_program").jsonObject
+            }
+            JdbcSqlExecutor(directory.resolve("fresh.db")).use { executor ->
+                val agent = JsonlCommandProcessor(WorkoutApplication(SqlWorkoutRepository(executor)))
+                agent.result("import_program", exported)
+                assertEquals(exported, agent.result("export_program"))
+                val workouts = agent.result("list_workouts").jsonArray
+                val workoutId = workouts.first().jsonObject.getValue("id").jsonPrimitive.content
+                val response = agent.execute(Json.parseToJsonElement("""
+                    {"op":"start_session","workoutId":"$workoutId","date":"2026-01-01"}
+                """).jsonObject)
+                val exercises = response.getValue("result").jsonObject.getValue("exercises").jsonArray.map { it.jsonObject }
+                assertEquals(listOf("PER_SIDE", "PER_SIDE"), exercises.map { it.getValue("performedTargetSide").jsonPrimitive.content })
+                assertEquals(40, exercises.first().getValue("performedSeconds").jsonPrimitive.int)
+                assertEquals(8, exercises.last().getValue("performedReps").jsonPrimitive.int)
+                assertEquals(12, exercises.last().getValue("performedMaxReps").jsonPrimitive.int)
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     private fun JsonlCommandProcessor.result(
         operation: String,
         program: JsonObject? = null,

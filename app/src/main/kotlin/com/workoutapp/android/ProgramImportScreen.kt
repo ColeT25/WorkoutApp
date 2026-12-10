@@ -186,7 +186,7 @@ private fun ImportExerciseCard(
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(exercise.name.ifBlank { "Unnamed exercise" }, style = MaterialTheme.typography.titleMedium)
-            Text("${exercise.sets} sets × ${exercise.target.label()} · ${exercise.startingWeightLb} lb")
+            Text("${exercise.sets} sets × ${exercise.target.description()} · ${exercise.startingWeightLb} lb")
             Text("+${exercise.increaseLb} lb / −${exercise.decreaseLb} lb")
             val match = resolution.nameMatch
             val reused = resolution.reusedExercise
@@ -254,7 +254,13 @@ private fun EditProgramExercise(exercise: ProgramExercise, onClose: () -> Unit, 
     var name by rememberSaveable { mutableStateOf(exercise.name) }
     var sets by rememberSaveable { mutableStateOf(exercise.sets.toString()) }
     var isTimed by rememberSaveable { mutableStateOf(exercise.target is ProgramTarget.Time) }
-    var reps by rememberSaveable { mutableStateOf((exercise.target as? ProgramTarget.Reps)?.reps?.toString() ?: "1") }
+    var isRange by rememberSaveable { mutableStateOf(exercise.target is ProgramTarget.RepRange) }
+    var targetSide by rememberSaveable { mutableStateOf(exercise.target.side) }
+    val range = exercise.target as? ProgramTarget.RepRange
+    var reps by rememberSaveable {
+        mutableStateOf((range?.minReps ?: (exercise.target as? ProgramTarget.Reps)?.reps ?: 1).toString())
+    }
+    var maxReps by rememberSaveable { mutableStateOf(range?.maxReps?.toString().orEmpty()) }
     var seconds by rememberSaveable { mutableStateOf((exercise.target as? ProgramTarget.Time)?.seconds?.toString() ?: "60") }
     var weight by rememberSaveable { mutableStateOf(exercise.startingWeightLb.toString()) }
     var increase by rememberSaveable { mutableStateOf(exercise.increaseLb.toString()) }
@@ -262,11 +268,13 @@ private fun EditProgramExercise(exercise: ProgramExercise, onClose: () -> Unit, 
 
     val setCount = sets.toIntOrNull()?.takeIf { it > 0 }
     val targetAmount = (if (isTimed) seconds else reps).toIntOrNull()?.takeIf { it > 0 }
+    val upperTarget = maxReps.toIntOrNull()
+    val validRange = !isRange || (targetAmount != null && upperTarget != null && upperTarget > targetAmount)
     val startingWeight = weight.nonnegativeAmount()
     val increaseAmount = increase.nonnegativeAmount()
     val decreaseAmount = decrease.nonnegativeAmount()
     val valid = name.isNotBlank() && setCount != null && targetAmount != null &&
-        startingWeight != null && increaseAmount != null && decreaseAmount != null
+        validRange && startingWeight != null && increaseAmount != null && decreaseAmount != null
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -275,14 +283,18 @@ private fun EditProgramExercise(exercise: ProgramExercise, onClose: () -> Unit, 
             Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 ImportNumberField("Sets", sets, { sets = it }, KeyboardType.Number)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!isTimed, { isTimed = false }, label = { Text("Reps") })
-                    FilterChip(isTimed, { isTimed = true }, label = { Text("Time") })
+                TargetTypePicker(isTimed, isRange) { timed, ranged ->
+                    isTimed = timed
+                    isRange = ranged
                 }
+                TargetSidePicker(targetSide) { targetSide = it }
                 if (isTimed) {
                     ImportNumberField("Seconds", seconds, { seconds = it }, KeyboardType.Number)
                 } else {
-                    ImportNumberField("Reps per set", reps, { reps = it }, KeyboardType.Number)
+                    ImportNumberField(if (isRange) "Minimum reps" else "Reps per set", reps, { reps = it }, KeyboardType.Number)
+                    if (isRange) {
+                        ImportNumberField("Maximum reps", maxReps, { maxReps = it }, KeyboardType.Number)
+                    }
                 }
                 ImportNumberField("Starting weight (lb)", weight, { weight = it }, KeyboardType.Decimal)
                 ImportNumberField("Increase (lb)", increase, { increase = it }, KeyboardType.Decimal)
@@ -297,7 +309,11 @@ private fun EditProgramExercise(exercise: ProgramExercise, onClose: () -> Unit, 
                     onSave(exercise.copy(
                         name = name.trim(),
                         sets = checkNotNull(setCount),
-                        target = if (isTimed) ProgramTarget.Time(amount) else ProgramTarget.Reps(amount),
+                        target = when {
+                            isTimed -> ProgramTarget.Time(amount, targetSide)
+                            isRange -> ProgramTarget.RepRange(amount, checkNotNull(upperTarget), targetSide)
+                            else -> ProgramTarget.Reps(amount, targetSide)
+                        },
                         startingWeightLb = checkNotNull(startingWeight),
                         increaseLb = checkNotNull(increaseAmount),
                         decreaseLb = checkNotNull(decreaseAmount),
@@ -391,8 +407,3 @@ private fun ImportNumberField(label: String, value: String, onChange: (String) -
 }
 
 private fun String.nonnegativeAmount(): Double? = toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
-
-private fun ProgramTarget.label() = when (this) {
-    is ProgramTarget.Reps -> "$reps reps"
-    is ProgramTarget.Time -> "$seconds sec"
-}

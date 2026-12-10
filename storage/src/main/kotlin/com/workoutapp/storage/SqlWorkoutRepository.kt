@@ -5,6 +5,7 @@ import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
 import com.workoutapp.core.SessionExercise
 import com.workoutapp.core.SessionStatus
+import com.workoutapp.core.TargetSide
 import com.workoutapp.core.Workout
 import com.workoutapp.core.WorkoutExerciseRef
 import com.workoutapp.core.WorkoutRepository
@@ -31,15 +32,15 @@ class SqlWorkoutRepository(
 
     override fun insertExercise(exercise: Exercise) {
         sql.execute(
-            "INSERT INTO exercises (id, name, set_count, rep_count, current_weight_lb, increase_lb, decrease_lb, target_type, duration_seconds, archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            listOf(exercise.id, exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb, exercise.increaseLb, exercise.decreaseLb, exercise.targetType.name, exercise.durationSeconds, exercise.archived.asInt()),
+            "INSERT INTO exercises (id, name, set_count, rep_count, current_weight_lb, increase_lb, decrease_lb, target_type, duration_seconds, archived, max_rep_count, target_side) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            listOf(exercise.id, exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb, exercise.increaseLb, exercise.decreaseLb, exercise.targetType.name, exercise.durationSeconds, exercise.archived.asInt(), exercise.maxRepCount, exercise.targetSide.name),
         )
     }
 
     override fun updateExercise(exercise: Exercise) {
         sql.execute(
-            "UPDATE exercises SET name = ?, set_count = ?, rep_count = ?, current_weight_lb = ?, increase_lb = ?, decrease_lb = ?, target_type = ?, duration_seconds = ?, archived = ? WHERE id = ?",
-            listOf(exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb, exercise.increaseLb, exercise.decreaseLb, exercise.targetType.name, exercise.durationSeconds, exercise.archived.asInt(), exercise.id),
+            "UPDATE exercises SET name = ?, set_count = ?, rep_count = ?, current_weight_lb = ?, increase_lb = ?, decrease_lb = ?, target_type = ?, duration_seconds = ?, archived = ?, max_rep_count = ?, target_side = ? WHERE id = ?",
+            listOf(exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb, exercise.increaseLb, exercise.decreaseLb, exercise.targetType.name, exercise.durationSeconds, exercise.archived.asInt(), exercise.maxRepCount, exercise.targetSide.name, exercise.id),
         )
     }
 
@@ -121,7 +122,7 @@ class SqlWorkoutRepository(
 
     private fun insertSessionExercise(sessionId: String, entry: SessionExercise) {
         sql.execute(
-            "INSERT INTO session_exercises (id, session_id, position, planned_exercise_id, planned_exercise_name, planned_set_count, planned_rep_count, planned_weight_lb, performed_exercise_id, performed_exercise_name, performed_set_count, performed_rep_count, performed_weight_lb, performed_increase_lb, performed_decrease_lb, outcome, note, planned_target_type, planned_duration_seconds, performed_target_type, performed_duration_seconds, is_ad_hoc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO session_exercises (id, session_id, position, planned_exercise_id, planned_exercise_name, planned_set_count, planned_rep_count, planned_weight_lb, performed_exercise_id, performed_exercise_name, performed_set_count, performed_rep_count, performed_weight_lb, performed_increase_lb, performed_decrease_lb, outcome, note, planned_target_type, planned_duration_seconds, performed_target_type, performed_duration_seconds, is_ad_hoc, planned_max_rep_count, planned_target_side, performed_max_rep_count, performed_target_side, upper_rep_target_reached) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             listOf(
                 entry.id,
                 sessionId,
@@ -145,6 +146,11 @@ class SqlWorkoutRepository(
                 entry.performedTargetType.name,
                 entry.performedDurationSeconds,
                 entry.isAdHoc.asInt(),
+                entry.plannedMaxRepCount,
+                entry.plannedTargetSide.name,
+                entry.performedMaxRepCount,
+                entry.performedTargetSide.name,
+                entry.upperRepTargetReached?.asInt(),
             ),
         )
     }
@@ -160,6 +166,8 @@ class SqlWorkoutRepository(
         targetType = ExerciseTargetType.valueOf(string("target_type")),
         durationSeconds = int("duration_seconds"),
         archived = int("archived") != 0,
+        maxRepCount = intOrNull("max_rep_count"),
+        targetSide = TargetSide.valueOf(string("target_side")),
     )
 
     private fun Map<String, Any?>.toWorkout(): Workout {
@@ -210,6 +218,11 @@ class SqlWorkoutRepository(
         performedTargetType = ExerciseTargetType.valueOf(string("performed_target_type")),
         performedDurationSeconds = int("performed_duration_seconds"),
         isAdHoc = int("is_ad_hoc") != 0,
+        plannedMaxRepCount = intOrNull("planned_max_rep_count"),
+        plannedTargetSide = TargetSide.valueOf(string("planned_target_side")),
+        performedMaxRepCount = intOrNull("performed_max_rep_count"),
+        performedTargetSide = TargetSide.valueOf(string("performed_target_side")),
+        upperRepTargetReached = intOrNull("upper_rep_target_reached")?.let { it != 0 },
     )
 
     private fun Map<String, Any?>.string(name: String): String = this[name]?.toString()
@@ -221,6 +234,8 @@ class SqlWorkoutRepository(
         is Number -> value.toInt()
         else -> value?.toString()?.toIntOrNull() ?: error("Invalid integer column: $name")
     }
+
+    private fun Map<String, Any?>.intOrNull(name: String): Int? = this[name]?.let { int(name) }
 
     private fun Map<String, Any?>.double(name: String): Double = when (val value = this[name]) {
         is Number -> value.toDouble()
