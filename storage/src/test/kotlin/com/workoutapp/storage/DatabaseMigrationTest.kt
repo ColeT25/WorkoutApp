@@ -1,16 +1,29 @@
 package com.workoutapp.storage
 
 import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.TargetSide
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.PreparedStatement
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class DatabaseMigrationTest {
     @Test
-    fun `legacy schema migrates without losing exercises or session history`() {
+    fun `version one schema migrates directly without losing fixed targets or history`() =
+        assertMigration(fromVersion = 1)
+
+    @Test
+    fun `version two schema migrates without losing timed targets or history`() =
+        assertMigration(fromVersion = 2)
+
+    @Test
+    fun `version two schema without a version marker also migrates`() =
+        assertMigration(fromVersion = 2, hasVersionMarker = false)
+
+    private fun assertMigration(fromVersion: Int, hasVersionMarker: Boolean = true) {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
             val sql = TestSqlExecutor(connection)
             sql.execute(
@@ -77,19 +90,41 @@ class DatabaseMigrationTest {
                 listOf("session-exercise-1", "session-1", 0, "exercise-1", "Bench Press", 3, 5, 100.0, "exercise-1", "Bench Press", 3, 5, 100.0, 5.0, 2.5, "COMPLETED", "Strong session"),
             )
 
-            DatabaseSchemaManager.ensureLatest(sql)
+            if (fromVersion == 2) {
+                DatabaseSchema.migrationStatements(1, 2).forEach(sql::execute)
+                assertEquals("2", sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
+                sql.execute("UPDATE exercises SET target_type = 'TIME', duration_seconds = 40")
+                sql.execute("""
+                    UPDATE session_exercises SET planned_target_type = 'TIME', planned_duration_seconds = 35,
+                        performed_target_type = 'TIME', performed_duration_seconds = 35
+                """.trimIndent())
+                if (!hasVersionMarker) sql.execute("DROP TABLE workoutapp_schema")
+            }
             val repository = SqlWorkoutRepository(sql)
+            DatabaseSchemaManager.ensureLatest(sql)
+            assertEquals("3", sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
             val exercise = repository.getExercise("exercise-1")!!
             val sessionExercise = repository.querySessionExercise("session-exercise-1")
 
             assertEquals("Bench Press", exercise.name)
             assertEquals(100.0, exercise.currentWeightLb)
-            assertEquals(ExerciseTargetType.REPS, exercise.targetType)
-            assertEquals(60, exercise.durationSeconds)
+            val type = if (fromVersion == 2) ExerciseTargetType.TIME else ExerciseTargetType.REPS
+            assertEquals(type, exercise.targetType)
+            assertEquals(if (fromVersion == 2) 40 else 60, exercise.durationSeconds)
+            assertEquals(5, exercise.repCount)
+            assertEquals(TargetSide.BILATERAL, exercise.targetSide)
+            assertNull(exercise.maxRepCount)
             assertEquals("Strong session", sessionExercise.note)
-            assertEquals(ExerciseTargetType.REPS, sessionExercise.performedTargetType)
-            assertEquals(60, sessionExercise.performedDurationSeconds)
+            assertEquals(type, sessionExercise.plannedTargetType)
+            assertEquals(type, sessionExercise.performedTargetType)
+            assertEquals(if (fromVersion == 2) 35 else 60, sessionExercise.performedDurationSeconds)
+            assertEquals(5, sessionExercise.performedRepCount)
             assertFalse(sessionExercise.isAdHoc)
+            assertEquals(TargetSide.BILATERAL, sessionExercise.plannedTargetSide)
+            assertEquals(TargetSide.BILATERAL, sessionExercise.performedTargetSide)
+            assertNull(sessionExercise.plannedMaxRepCount)
+            assertNull(sessionExercise.performedMaxRepCount)
+            assertNull(sessionExercise.upperRepTargetReached)
         }
     }
 

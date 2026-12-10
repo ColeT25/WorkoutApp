@@ -9,6 +9,21 @@ enum class ExerciseTargetType {
     TIME,
 }
 
+@kotlinx.serialization.Serializable
+enum class TargetSide {
+    BILATERAL,
+    PER_SIDE,
+}
+
+fun targetDescription(type: ExerciseTargetType, reps: Int, maxReps: Int?, seconds: Int, side: TargetSide): String {
+    val target = when {
+        type == ExerciseTargetType.TIME -> "$seconds sec"
+        maxReps != null -> "$reps–$maxReps reps"
+        else -> "$reps reps"
+    }
+    return if (side == TargetSide.PER_SIDE) "$target per side" else target
+}
+
 data class Exercise(
     val id: String,
     val name: String,
@@ -20,6 +35,8 @@ data class Exercise(
     val targetType: ExerciseTargetType = ExerciseTargetType.REPS,
     val durationSeconds: Int = DEFAULT_DURATION_SECONDS,
     val archived: Boolean = false,
+    val maxRepCount: Int? = null,
+    val targetSide: TargetSide = TargetSide.BILATERAL,
 )
 
 data class WorkoutExerciseRef(
@@ -69,6 +86,11 @@ data class SessionExercise(
     val performedTargetType: ExerciseTargetType = ExerciseTargetType.REPS,
     val performedDurationSeconds: Int = DEFAULT_DURATION_SECONDS,
     val isAdHoc: Boolean = false,
+    val plannedMaxRepCount: Int? = null,
+    val plannedTargetSide: TargetSide = TargetSide.BILATERAL,
+    val performedMaxRepCount: Int? = null,
+    val performedTargetSide: TargetSide = TargetSide.BILATERAL,
+    val upperRepTargetReached: Boolean? = null,
 )
 
 data class WorkoutSession(

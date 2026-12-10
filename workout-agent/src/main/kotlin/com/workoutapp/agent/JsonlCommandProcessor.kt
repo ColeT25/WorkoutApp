@@ -5,6 +5,7 @@ import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
 import com.workoutapp.core.ProgramImportPreview
 import com.workoutapp.core.ProgramJson
+import com.workoutapp.core.TargetSide
 import com.workoutapp.core.WorkoutApplication
 import com.workoutapp.core.WorkoutException
 import java.time.DayOfWeek
@@ -34,23 +35,27 @@ class JsonlCommandProcessor(
             "create_exercise" -> application.createExercise(
                 name = command.requiredString("name"),
                 setCount = command.requiredInt("sets"),
-                repCount = command.requiredInt("reps"),
+                repCount = command.repCount(),
                 currentWeightLb = command.requiredDouble("weightLb"),
                 increaseLb = command.requiredDouble("increaseLb"),
                 decreaseLb = command.requiredDouble("decreaseLb"),
                 targetType = command.targetType(),
                 durationSeconds = command.durationSeconds(),
+                maxRepCount = command.optionalInt("maxReps"),
+                targetSide = command.targetSide(),
             ).toJson()
             "update_exercise" -> application.updateExercise(
                 id = command.requiredString("id"),
                 name = command.requiredString("name"),
                 setCount = command.requiredInt("sets"),
-                repCount = command.requiredInt("reps"),
+                repCount = command.repCount(),
                 currentWeightLb = command.requiredDouble("weightLb"),
                 increaseLb = command.requiredDouble("increaseLb"),
                 decreaseLb = command.requiredDouble("decreaseLb"),
                 targetType = command.targetType(),
                 durationSeconds = command.durationSeconds(),
+                maxRepCount = command.optionalInt("maxReps"),
+                targetSide = command.targetSide(),
             ).toJson()
             "archive_exercise" -> application.archiveExercise(command.requiredString("id")).toJson()
             "list_exercises" -> buildJsonArray { application.listExercises(command.boolean("includeArchived")).forEach { add(it.toJson()) } }
@@ -81,6 +86,7 @@ class JsonlCommandProcessor(
                 plannedExerciseId = command.requiredString("plannedExerciseId"),
                 outcome = ExerciseOutcome.valueOf(command.requiredString("outcome").uppercase()),
                 note = command.optionalString("note") ?: "",
+                upperRepTargetReached = command.optionalBoolean("upperRepTargetReached"),
             ).toJson()
             "add_session_exercise" -> application.addExerciseToSession(
                 sessionId = command.requiredString("sessionId"),
@@ -173,6 +179,8 @@ class JsonlCommandProcessor(
         put("name", name)
         put("sets", setCount)
         put("reps", repCount)
+        maxRepCount?.let { put("maxReps", it) }
+        put("targetSide", targetSide.name)
         put("targetType", targetType.name)
         put("seconds", durationSeconds)
         put("weightLb", currentWeightLb)
@@ -205,6 +213,8 @@ class JsonlCommandProcessor(
                 put("plannedExerciseName", entry.plannedExerciseName)
                 put("plannedSets", entry.plannedSetCount)
                 put("plannedReps", entry.plannedRepCount)
+                entry.plannedMaxRepCount?.let { put("plannedMaxReps", it) }
+                put("plannedTargetSide", entry.plannedTargetSide.name)
                 put("plannedTargetType", entry.plannedTargetType.name)
                 put("plannedSeconds", entry.plannedDurationSeconds)
                 put("plannedWeightLb", entry.plannedWeightLb)
@@ -212,12 +222,15 @@ class JsonlCommandProcessor(
                 put("performedExerciseName", entry.performedExerciseName)
                 put("performedSets", entry.performedSetCount)
                 put("performedReps", entry.performedRepCount)
+                entry.performedMaxRepCount?.let { put("performedMaxReps", it) }
+                put("performedTargetSide", entry.performedTargetSide.name)
                 put("performedTargetType", entry.performedTargetType.name)
                 put("performedSeconds", entry.performedDurationSeconds)
                 put("performedWeightLb", entry.performedWeightLb)
                 put("performedIncreaseLb", entry.performedIncreaseLb)
                 put("performedDecreaseLb", entry.performedDecreaseLb)
                 put("outcome", entry.outcome?.name)
+                entry.upperRepTargetReached?.let { put("upperRepTargetReached", it) }
                 put("note", entry.note)
                 put("isAdHoc", entry.isAdHoc)
             })
@@ -239,11 +252,25 @@ class JsonlCommandProcessor(
         ?.let { ExerciseTargetType.valueOf(it.uppercase()) }
         ?: ExerciseTargetType.REPS
 
+    private fun JsonObject.repCount(): Int =
+        if (targetType() == ExerciseTargetType.TIME) optionalInt("reps") ?: 1 else requiredInt("reps")
+
+    private fun JsonObject.targetSide(): TargetSide {
+        val value = optionalString("targetSide") ?: return TargetSide.BILATERAL
+        return TargetSide.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+            ?: throw WorkoutException("invalid_exercise", "targetSide must be BILATERAL or PER_SIDE")
+    }
+
     private fun JsonObject.durationSeconds(): Int = optionalInt("seconds")
         ?: optionalInt("durationSeconds")
         ?: DEFAULT_DURATION_SECONDS
 
     private fun JsonObject.optionalInt(name: String): Int? = get(name)?.jsonPrimitive?.int
+
+    private fun JsonObject.optionalBoolean(name: String): Boolean? = get(name)?.let {
+        (it as? JsonPrimitive)?.takeUnless { value -> value.isString }?.booleanOrNull
+            ?: throw WorkoutException("invalid_exercise_outcome", "$name must be a JSON boolean")
+    }
 
     private fun JsonObject.boolean(name: String): Boolean = get(name)?.jsonPrimitive?.booleanOrNull ?: false
 

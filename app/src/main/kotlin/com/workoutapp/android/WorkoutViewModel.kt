@@ -12,6 +12,7 @@ import com.workoutapp.core.DEFAULT_DURATION_SECONDS
 import com.workoutapp.core.Exercise
 import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.TargetSide
 import com.workoutapp.core.ProgramExerciseAction
 import com.workoutapp.core.ProgramImportPreview
 import com.workoutapp.core.ProgramJson
@@ -169,13 +170,13 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createExercise(name: String, sets: Int, reps: Int, weightLb: Double, increaseLb: Double, decreaseLb: Double, targetType: ExerciseTargetType = ExerciseTargetType.REPS, durationSeconds: Int = DEFAULT_DURATION_SECONDS) = runAction {
-        applicationCore.createExercise(name, sets, reps, weightLb, increaseLb, decreaseLb, targetType, durationSeconds)
+    fun createExercise(name: String, sets: Int, reps: Int, weightLb: Double, increaseLb: Double, decreaseLb: Double, targetType: ExerciseTargetType = ExerciseTargetType.REPS, durationSeconds: Int = DEFAULT_DURATION_SECONDS, maxReps: Int? = null, targetSide: TargetSide = TargetSide.BILATERAL) = runAction {
+        applicationCore.createExercise(name, sets, reps, weightLb, increaseLb, decreaseLb, targetType, durationSeconds, maxReps, targetSide)
         navigate(if (state.activeSession != null) AppScreen.ACTIVE_SESSION else AppScreen.PLANS)
     }
 
-    fun updateExercise(id: String, name: String, sets: Int, reps: Int, weightLb: Double, increaseLb: Double, decreaseLb: Double, targetType: ExerciseTargetType = ExerciseTargetType.REPS, durationSeconds: Int = DEFAULT_DURATION_SECONDS) = runAction {
-        applicationCore.updateExercise(id, name, sets, reps, weightLb, increaseLb, decreaseLb, targetType, durationSeconds)
+    fun updateExercise(id: String, name: String, sets: Int, reps: Int, weightLb: Double, increaseLb: Double, decreaseLb: Double, targetType: ExerciseTargetType = ExerciseTargetType.REPS, durationSeconds: Int = DEFAULT_DURATION_SECONDS, maxReps: Int? = null, targetSide: TargetSide = TargetSide.BILATERAL) = runAction {
+        applicationCore.updateExercise(id, name, sets, reps, weightLb, increaseLb, decreaseLb, targetType, durationSeconds, maxReps, targetSide)
         navigate(if (state.activeSession != null) AppScreen.ACTIVE_SESSION else AppScreen.PLANS)
     }
 
@@ -208,8 +209,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         navigate(AppScreen.ACTIVE_SESSION)
     }
 
-    fun markExercise(sessionId: String, plannedExerciseId: String, outcome: ExerciseOutcome, note: String) = runAction {
-        applicationCore.recordExerciseOutcome(sessionId, plannedExerciseId, outcome, note)
+    fun markExercise(sessionId: String, plannedExerciseId: String, outcome: ExerciseOutcome, note: String, upperRepTargetReached: Boolean?) = runAction {
+        applicationCore.recordExerciseOutcome(sessionId, plannedExerciseId, outcome, note, upperRepTargetReached)
     }
 
     fun addSessionExercise(sessionId: String, exerciseId: String): Boolean = runAction {

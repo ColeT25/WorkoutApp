@@ -1,6 +1,6 @@
 # Workout program JSON v1
 
-A program is a UTF-8 JSON document with `version` set to the integer `1`, an `exercises` array, and a `workouts` array. Each array can be empty. All listed fields are required, and the importer rejects unrecognized fields and versions. See the [generic sample program](examples/workout-program-v1.json).
+A program is a UTF-8 JSON document with `version` set to the integer `1`, an `exercises` array, and a `workouts` array. Each array can be empty. Fields are required unless marked optional. The importer rejects unrecognized fields and versions. See the [generic sample program](examples/workout-program-v1.json).
 
 ## Exercise definitions
 
@@ -9,11 +9,21 @@ A program is a UTF-8 JSON document with `version` set to the integer `1`, an `ex
 | `key` | Unique nonblank string within the file. Keys are case-sensitive and independent of database IDs. |
 | `name` | Nonblank display name. Leading and trailing whitespace is removed on import. |
 | `sets` | Positive integer. |
-| `target` | Object with `type` set to `"reps"` and a positive integer `reps`, or `"time"` and a positive integer `seconds`. Each target applies to every set. |
+| `target` | Object specifying the target for each set. See the supported shapes below. |
 | `startingWeightLb` | Finite nonnegative number in pounds. |
 | `increaseLb`, `decreaseLb` | Finite nonnegative progression amounts in pounds. |
 
-The `target.type` discriminator lets a future version add new target shapes. A v1 document supplies one fixed target per exercise. When switching modes after import, the other mode starts at one rep or 60 seconds.
+The `target.type` field selects one of these shapes.
+
+| Target | Example |
+| --- | --- |
+| Fixed reps | `{"type":"reps","reps":8}` |
+| Rep range | `{"type":"rep_range","minReps":8,"maxReps":12,"side":"PER_SIDE"}` |
+| Timed hold | `{"type":"time","seconds":30,"side":"PER_SIDE"}` |
+
+Rep counts and seconds must be positive integers. A range requires both bounds, with `maxReps` greater than `minReps`. Every shape accepts optional `side` with the value `"BILATERAL"` or `"PER_SIDE"`. Omitting `side` uses the original bilateral behavior. A per-side target applies to each side within the same set. For example, three sets of 8–12 reps per side are recorded as three sets, each with 8–12 reps on each side.
+
+Existing v1 files with fixed reps or times can still be imported. App versions that predate this extension can read exports that use the original fixed bilateral target shapes. When switching modes after import, the other mode starts at one rep or 60 seconds.
 
 ## Workouts
 

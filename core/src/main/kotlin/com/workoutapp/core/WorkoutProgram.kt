@@ -34,24 +34,46 @@ data class ProgramExercise(
         id = id,
         name = name.trim(),
         setCount = sets,
-        repCount = (target as? ProgramTarget.Reps)?.reps ?: 1,
+        repCount = when (target) {
+            is ProgramTarget.Reps -> target.reps
+            is ProgramTarget.RepRange -> target.minReps
+            is ProgramTarget.Time -> 1
+        },
         currentWeightLb = startingWeightLb,
         increaseLb = increaseLb,
         decreaseLb = decreaseLb,
         targetType = if (target is ProgramTarget.Time) ExerciseTargetType.TIME else ExerciseTargetType.REPS,
         durationSeconds = (target as? ProgramTarget.Time)?.seconds ?: DEFAULT_DURATION_SECONDS,
+        maxRepCount = (target as? ProgramTarget.RepRange)?.maxReps,
+        targetSide = target.side,
     )
 }
 
 @Serializable
 sealed interface ProgramTarget {
+    val side: TargetSide
+
     @Serializable
     @SerialName("reps")
-    data class Reps(val reps: Int) : ProgramTarget
+    data class Reps(val reps: Int, override val side: TargetSide = TargetSide.BILATERAL) : ProgramTarget
+
+    @Serializable
+    @SerialName("rep_range")
+    data class RepRange(
+        val minReps: Int,
+        val maxReps: Int,
+        override val side: TargetSide = TargetSide.BILATERAL,
+    ) : ProgramTarget
 
     @Serializable
     @SerialName("time")
-    data class Time(val seconds: Int) : ProgramTarget
+    data class Time(val seconds: Int, override val side: TargetSide = TargetSide.BILATERAL) : ProgramTarget
+
+    fun description(): String = when (this) {
+        is Reps -> targetDescription(ExerciseTargetType.REPS, reps, null, DEFAULT_DURATION_SECONDS, side)
+        is RepRange -> targetDescription(ExerciseTargetType.REPS, minReps, maxReps, DEFAULT_DURATION_SECONDS, side)
+        is Time -> targetDescription(ExerciseTargetType.TIME, 1, null, seconds, side)
+    }
 }
 
 @Serializable
@@ -115,7 +137,7 @@ object ProgramJson {
         (objectValue["exercises"] as? JsonArray)?.forEachIndexed { index, item ->
             val exercise = item as? JsonObject ?: return@forEachIndexed
             exercise.rejectQuotedNumbers("exercises[$index]", "sets", "startingWeightLb", "increaseLb", "decreaseLb")
-            (exercise["target"] as? JsonObject)?.rejectQuotedNumbers("exercises[$index].target", "reps", "seconds")
+            (exercise["target"] as? JsonObject)?.rejectQuotedNumbers("exercises[$index].target", "reps", "minReps", "maxReps", "seconds")
         }
         json.decodeFromJsonElement(WorkoutProgram.serializer(), objectValue)
     }
@@ -161,8 +183,9 @@ internal fun Exercise.toProgramExercise() = ProgramExercise(
     name = name,
     sets = setCount,
     target = when (targetType) {
-        ExerciseTargetType.REPS -> ProgramTarget.Reps(repCount)
-        ExerciseTargetType.TIME -> ProgramTarget.Time(durationSeconds)
+        ExerciseTargetType.REPS -> if (maxRepCount == null) ProgramTarget.Reps(repCount, targetSide)
+        else ProgramTarget.RepRange(repCount, maxRepCount, targetSide)
+        ExerciseTargetType.TIME -> ProgramTarget.Time(durationSeconds, targetSide)
     },
     startingWeightLb = currentWeightLb,
     increaseLb = increaseLb,

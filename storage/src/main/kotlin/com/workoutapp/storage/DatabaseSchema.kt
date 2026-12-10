@@ -1,7 +1,7 @@
 package com.workoutapp.storage
 
 object DatabaseSchema {
-    const val CURRENT_VERSION = 2
+    const val CURRENT_VERSION = 3
 
     val statements = listOf(
         """
@@ -15,7 +15,9 @@ object DatabaseSchema {
             decrease_lb REAL NOT NULL,
             target_type TEXT NOT NULL DEFAULT 'REPS',
             duration_seconds INTEGER NOT NULL DEFAULT 60,
-            archived INTEGER NOT NULL DEFAULT 0
+            archived INTEGER NOT NULL DEFAULT 0,
+            max_rep_count INTEGER,
+            target_side TEXT NOT NULL DEFAULT 'BILATERAL'
         )
         """.trimIndent(),
         """
@@ -80,6 +82,11 @@ object DatabaseSchema {
             performed_target_type TEXT NOT NULL DEFAULT 'REPS',
             performed_duration_seconds INTEGER NOT NULL DEFAULT 60,
             is_ad_hoc INTEGER NOT NULL DEFAULT 0,
+            planned_max_rep_count INTEGER,
+            planned_target_side TEXT NOT NULL DEFAULT 'BILATERAL',
+            performed_max_rep_count INTEGER,
+            performed_target_side TEXT NOT NULL DEFAULT 'BILATERAL',
+            upper_rep_target_reached INTEGER,
             FOREIGN KEY (session_id) REFERENCES workout_sessions(id)
         )
         """.trimIndent(),
@@ -98,34 +105,49 @@ object DatabaseSchema {
             add("ALTER TABLE session_exercises ADD COLUMN performed_target_type TEXT NOT NULL DEFAULT 'REPS'")
             add("ALTER TABLE session_exercises ADD COLUMN performed_duration_seconds INTEGER NOT NULL DEFAULT 60")
             add("ALTER TABLE session_exercises ADD COLUMN is_ad_hoc INTEGER NOT NULL DEFAULT 0")
+        }
+        if (fromVersion < 3 && toVersion >= 3) {
+            add("ALTER TABLE exercises ADD COLUMN max_rep_count INTEGER")
+            add("ALTER TABLE exercises ADD COLUMN target_side TEXT NOT NULL DEFAULT 'BILATERAL'")
+            add("ALTER TABLE session_exercises ADD COLUMN planned_max_rep_count INTEGER")
+            add("ALTER TABLE session_exercises ADD COLUMN planned_target_side TEXT NOT NULL DEFAULT 'BILATERAL'")
+            add("ALTER TABLE session_exercises ADD COLUMN performed_max_rep_count INTEGER")
+            add("ALTER TABLE session_exercises ADD COLUMN performed_target_side TEXT NOT NULL DEFAULT 'BILATERAL'")
+            add("ALTER TABLE session_exercises ADD COLUMN upper_rep_target_reached INTEGER")
+        }
+        if (fromVersion < toVersion) {
             add("CREATE TABLE IF NOT EXISTS workoutapp_schema (version INTEGER NOT NULL)")
-            add("INSERT INTO workoutapp_schema (version) SELECT $CURRENT_VERSION WHERE NOT EXISTS (SELECT 1 FROM workoutapp_schema)")
-            add("UPDATE workoutapp_schema SET version = $CURRENT_VERSION")
+            add("INSERT INTO workoutapp_schema (version) SELECT $toVersion WHERE NOT EXISTS (SELECT 1 FROM workoutapp_schema)")
+            add("UPDATE workoutapp_schema SET version = $toVersion")
         }
     }
 }
 
 object DatabaseSchemaManager {
-    fun ensureLatest(sql: SqlExecutor) {
+    fun ensureLatest(sql: SqlExecutor) = sql.transaction {
         val hasExercisesTable = sql.query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'exercises'",
         ).isNotEmpty()
         if (!hasExercisesTable) {
             DatabaseSchema.statements.forEach(sql::execute)
-            return
+            return@transaction
         }
 
         val hasSchemaTable = sql.query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workoutapp_schema'",
         ).isNotEmpty()
-        val hasTargetColumn = sql.query("PRAGMA table_info(exercises)")
-            .any { it["name"]?.toString() == "target_type" }
-        val version = if (hasSchemaTable) {
-            sql.query("SELECT version FROM workoutapp_schema LIMIT 1").firstOrNull()?.get("version")?.toString()?.toIntOrNull() ?: 1
-        } else if (hasTargetColumn) {
-            DatabaseSchema.CURRENT_VERSION
+        val recordedVersion = if (hasSchemaTable) {
+            sql.query("SELECT version FROM workoutapp_schema LIMIT 1").firstOrNull()?.get("version")?.toString()?.toIntOrNull()
         } else {
-            1
+            null
+        }
+        val version = recordedVersion ?: run {
+            val columns = sql.query("PRAGMA table_info(exercises)").map { it["name"] }
+            when {
+                "max_rep_count" in columns -> 3
+                "target_type" in columns -> 2
+                else -> 1
+            }
         }
         if (version < DatabaseSchema.CURRENT_VERSION) {
             DatabaseSchema.migrationStatements(version, DatabaseSchema.CURRENT_VERSION).forEach(sql::execute)

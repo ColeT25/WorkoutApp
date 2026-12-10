@@ -31,7 +31,11 @@ export_program, preview_program, import_program
 `start_session` accepts an optional `substitutions` object whose keys are planned exercise IDs and whose values are performed exercise IDs. These substitutions are validated and snapshotted when the session starts; they never modify the workout template.
 It also accepts optional `additionalExerciseIds`, which append existing exercises to that session only. While active, `add_session_exercise` and `remove_session_exercise` provide the same temporary behavior. Planned entries cannot be removed, and an effective exercise can appear only once in a session.
 
-Exercises accept `targetType` (`REPS` or `TIME`) and a target value: `reps` for rep mode or `seconds`/`durationSeconds` for time mode. Existing or omitted target fields default to `REPS` and 60 seconds for the inactive duration value. Time targets are display-only; there is no timer or actual-duration command.
+Exercise create and update commands accept `targetType` (`REPS` by default or `TIME`) and `targetSide` (`BILATERAL` by default or `PER_SIDE`). For a fixed rep target send `reps`. For a range send `reps` as the minimum and `maxReps` as the upper bound. For a timed hold send `seconds` or `durationSeconds` (default 60). With `PER_SIDE`, the target applies to both sides in every set and the set count stays the same. Holds are self-reported through the existing exercise outcomes.
+
+For a rep range, report `COMPLETED` when every set reached at least the minimum on all required sides. Include `"upperRepTargetReached":true` if every set also reached the upper bound on all required sides, or `false` if at least one set or side stopped short of the upper bound. Finishing with `true` applies the configured weight increase once. Finishing with `false` keeps the weight, `TOO_HARD` applies the configured decrease, and `NOT_COMPLETED` keeps the weight. For fixed reps and timed holds, `COMPLETED` still applies the configured increase once. Omit `upperRepTargetReached` for other outcomes and fixed or timed targets.
+
+Session responses include planned and performed target sides, any respective maximum rep count, and the upper-target result when recorded. The session retains these values when exercise definitions are edited.
 
 Example sequence:
 

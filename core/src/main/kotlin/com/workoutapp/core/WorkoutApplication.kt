@@ -23,8 +23,10 @@ class WorkoutApplication(
         decreaseLb: Double,
         targetType: ExerciseTargetType = ExerciseTargetType.REPS,
         durationSeconds: Int = DEFAULT_DURATION_SECONDS,
+        maxRepCount: Int? = null,
+        targetSide: TargetSide = TargetSide.BILATERAL,
     ): Exercise {
-        validateExerciseValues(name, setCount, repCount, currentWeightLb, increaseLb, decreaseLb, durationSeconds)
+        validateExerciseValues(name, setCount, repCount, currentWeightLb, increaseLb, decreaseLb, durationSeconds, targetType, maxRepCount)
         if (repository.listExercises(includeArchived = true).any { it.name.equals(name.trim(), ignoreCase = true) }) {
             throw WorkoutException("duplicate_exercise", "An exercise with this name already exists")
         }
@@ -38,6 +40,8 @@ class WorkoutApplication(
             decreaseLb = decreaseLb,
             targetType = targetType,
             durationSeconds = durationSeconds,
+            maxRepCount = maxRepCount,
+            targetSide = targetSide,
         ).also(repository::insertExercise)
     }
 
@@ -51,9 +55,11 @@ class WorkoutApplication(
         decreaseLb: Double,
         targetType: ExerciseTargetType = ExerciseTargetType.REPS,
         durationSeconds: Int = DEFAULT_DURATION_SECONDS,
+        maxRepCount: Int? = null,
+        targetSide: TargetSide = TargetSide.BILATERAL,
     ): Exercise {
         val existing = requireExercise(id)
-        validateExerciseValues(name, setCount, repCount, currentWeightLb, increaseLb, decreaseLb, durationSeconds)
+        validateExerciseValues(name, setCount, repCount, currentWeightLb, increaseLb, decreaseLb, durationSeconds, targetType, maxRepCount)
         if (repository.listExercises(includeArchived = true).any {
                 it.id != id && it.name.equals(name.trim(), ignoreCase = true)
             }
@@ -69,6 +75,8 @@ class WorkoutApplication(
             decreaseLb = decreaseLb,
             targetType = targetType,
             durationSeconds = durationSeconds,
+            maxRepCount = maxRepCount,
+            targetSide = targetSide,
         ).also(repository::updateExercise)
     }
 
@@ -188,53 +196,14 @@ class WorkoutApplication(
             if (performed.archived) {
                 throw WorkoutException("archived_exercise", "Archived exercises cannot be substituted")
             }
-            SessionExercise(
-                id = ids.nextId(),
-                position = index,
-                plannedExerciseId = planned.id,
-                plannedExerciseName = planned.name,
-                plannedSetCount = planned.setCount,
-                plannedRepCount = planned.repCount,
-                plannedWeightLb = planned.currentWeightLb,
-                performedExerciseId = performed.id,
-                performedExerciseName = performed.name,
-                performedSetCount = performed.setCount,
-                performedRepCount = performed.repCount,
-                performedWeightLb = performed.currentWeightLb,
-                performedIncreaseLb = performed.increaseLb,
-                performedDecreaseLb = performed.decreaseLb,
-                plannedTargetType = planned.targetType,
-                plannedDurationSeconds = planned.durationSeconds,
-                performedTargetType = performed.targetType,
-                performedDurationSeconds = performed.durationSeconds,
-            )
+            snapshotExercise(index, planned, performed)
         }
         val additionalSessionExercises = additionalExerciseIds.mapIndexed { offset, exerciseId ->
             val exercise = requireExercise(exerciseId)
             if (exercise.archived) {
                 throw WorkoutException("archived_exercise", "Archived exercises cannot be added to a session")
             }
-            SessionExercise(
-                id = ids.nextId(),
-                position = sessionExercises.size + offset,
-                plannedExerciseId = exercise.id,
-                plannedExerciseName = exercise.name,
-                plannedSetCount = exercise.setCount,
-                plannedRepCount = exercise.repCount,
-                plannedWeightLb = exercise.currentWeightLb,
-                performedExerciseId = exercise.id,
-                performedExerciseName = exercise.name,
-                performedSetCount = exercise.setCount,
-                performedRepCount = exercise.repCount,
-                performedWeightLb = exercise.currentWeightLb,
-                performedIncreaseLb = exercise.increaseLb,
-                performedDecreaseLb = exercise.decreaseLb,
-                plannedTargetType = exercise.targetType,
-                plannedDurationSeconds = exercise.durationSeconds,
-                performedTargetType = exercise.targetType,
-                performedDurationSeconds = exercise.durationSeconds,
-                isAdHoc = true,
-            )
+            snapshotExercise(sessionExercises.size + offset, exercise, isAdHoc = true)
         }
         return WorkoutSession(
             id = ids.nextId(),
@@ -251,19 +220,26 @@ class WorkoutApplication(
         plannedExerciseId: String,
         outcome: ExerciseOutcome,
         note: String = "",
-    ): WorkoutSession {
+        upperRepTargetReached: Boolean? = null,
+    ): WorkoutSession = repository.transaction {
         val session = requireActiveSession(sessionId)
-        if (session.exercises.none { it.plannedExerciseId == plannedExerciseId }) {
-            throw WorkoutException("missing_session_exercise", "The exercise is not in this session")
+        val entry = session.exercises.firstOrNull { it.plannedExerciseId == plannedExerciseId }
+            ?: throw WorkoutException("missing_session_exercise", "The exercise is not in this session")
+        val requiresUpperTarget = entry.performedMaxRepCount != null && outcome == ExerciseOutcome.COMPLETED
+        if (requiresUpperTarget && upperRepTargetReached == null) {
+            throw WorkoutException("upper_rep_target_required", "For a completed rep range, specify whether every set reached the upper target on all required sides.")
+        }
+        if (!requiresUpperTarget && upperRepTargetReached != null) {
+            throw WorkoutException("invalid_exercise_outcome", "The upper rep target applies only to a completed rep range.")
         }
         val updated = session.copy(
-            exercises = session.exercises.map { entry ->
-                if (entry.plannedExerciseId == plannedExerciseId) entry.copy(outcome = outcome, note = note)
-                else entry
+            exercises = session.exercises.map {
+                if (it.id == entry.id) it.copy(outcome = outcome, note = note, upperRepTargetReached = upperRepTargetReached)
+                else it
             },
         )
         repository.updateSession(updated)
-        return updated
+        updated
     }
 
     fun addExerciseToSession(sessionId: String, exerciseId: String): WorkoutSession = repository.transaction {
@@ -275,27 +251,7 @@ class WorkoutApplication(
         if (session.exercises.any { it.plannedExerciseId == exerciseId || it.performedExerciseId == exerciseId }) {
             throw WorkoutException("duplicate_session_exercise", "An exercise can only appear once in a session")
         }
-        val entry = SessionExercise(
-            id = ids.nextId(),
-            position = session.exercises.size,
-            plannedExerciseId = exercise.id,
-            plannedExerciseName = exercise.name,
-            plannedSetCount = exercise.setCount,
-            plannedRepCount = exercise.repCount,
-            plannedWeightLb = exercise.currentWeightLb,
-            performedExerciseId = exercise.id,
-            performedExerciseName = exercise.name,
-            performedSetCount = exercise.setCount,
-            performedRepCount = exercise.repCount,
-            performedWeightLb = exercise.currentWeightLb,
-            performedIncreaseLb = exercise.increaseLb,
-            performedDecreaseLb = exercise.decreaseLb,
-            plannedTargetType = exercise.targetType,
-            plannedDurationSeconds = exercise.durationSeconds,
-            performedTargetType = exercise.targetType,
-            performedDurationSeconds = exercise.durationSeconds,
-            isAdHoc = true,
-        )
+        val entry = snapshotExercise(session.exercises.size, exercise, isAdHoc = true)
         val updated = session.copy(exercises = session.exercises + entry)
         repository.updateSession(updated)
         updated
@@ -334,7 +290,11 @@ class WorkoutApplication(
         session.exercises.forEach { entry ->
             val exercise = requireExercise(entry.performedExerciseId)
             val adjustment = when (entry.outcome) {
-                ExerciseOutcome.COMPLETED -> entry.performedIncreaseLb
+                ExerciseOutcome.COMPLETED -> if (entry.performedMaxRepCount == null || entry.upperRepTargetReached == true) {
+                    entry.performedIncreaseLb
+                } else {
+                    0.0
+                }
                 ExerciseOutcome.TOO_HARD -> -entry.performedDecreaseLb
                 ExerciseOutcome.NOT_COMPLETED, null -> 0.0
             }
@@ -377,6 +337,37 @@ class WorkoutApplication(
         .filter { it.status == SessionStatus.COMPLETED }
         .sortedWith(compareByDescending<WorkoutSession> { it.localDate }.thenByDescending { it.startedAt })
 
+    private fun snapshotExercise(
+        position: Int,
+        planned: Exercise,
+        performed: Exercise = planned,
+        isAdHoc: Boolean = false,
+    ) = SessionExercise(
+        id = ids.nextId(),
+        position = position,
+        plannedExerciseId = planned.id,
+        plannedExerciseName = planned.name,
+        plannedSetCount = planned.setCount,
+        plannedRepCount = planned.repCount,
+        plannedWeightLb = planned.currentWeightLb,
+        performedExerciseId = performed.id,
+        performedExerciseName = performed.name,
+        performedSetCount = performed.setCount,
+        performedRepCount = performed.repCount,
+        performedWeightLb = performed.currentWeightLb,
+        performedIncreaseLb = performed.increaseLb,
+        performedDecreaseLb = performed.decreaseLb,
+        plannedTargetType = planned.targetType,
+        plannedDurationSeconds = planned.durationSeconds,
+        performedTargetType = performed.targetType,
+        performedDurationSeconds = performed.durationSeconds,
+        isAdHoc = isAdHoc,
+        plannedMaxRepCount = planned.maxRepCount,
+        plannedTargetSide = planned.targetSide,
+        performedMaxRepCount = performed.maxRepCount,
+        performedTargetSide = performed.targetSide,
+    )
+
     private fun ensureNoActiveSession() {
         if (repository.listSessions().any { it.status == SessionStatus.ACTIVE }) {
             throw WorkoutException("active_session", "Plan editing is disabled during an active workout")
@@ -407,10 +398,15 @@ internal fun validateExerciseValues(
     increaseLb: Double,
     decreaseLb: Double,
     durationSeconds: Int,
+    targetType: ExerciseTargetType,
+    maxRepCount: Int?,
 ) {
     if (name.isBlank()) throw WorkoutException("invalid_exercise", "Exercise name is required")
     if (setCount < 1) throw WorkoutException("invalid_exercise", "Set count must be at least 1")
     if (repCount < 1) throw WorkoutException("invalid_exercise", "Rep count must be at least 1")
+    if (maxRepCount != null && (targetType != ExerciseTargetType.REPS || maxRepCount <= repCount)) {
+        throw WorkoutException("invalid_exercise", "A rep range requires a maximum greater than its minimum and a reps target")
+    }
     if (listOf(currentWeightLb, increaseLb, decreaseLb).any { !it.isFinite() || it < 0 }) {
         throw WorkoutException("invalid_exercise", "Weights and progression amounts must be finite and nonnegative")
     }

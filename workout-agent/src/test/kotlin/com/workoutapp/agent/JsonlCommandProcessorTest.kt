@@ -1,5 +1,8 @@
 package com.workoutapp.agent
 
+import com.workoutapp.core.WorkoutApplication
+import com.workoutapp.core.WorkoutException
+import com.workoutapp.storage.SqlWorkoutRepository
 import java.nio.file.Files
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -12,6 +15,7 @@ import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 
 class JsonlCommandProcessorTest {
@@ -175,6 +179,92 @@ class JsonlCommandProcessorTest {
         }
 
         directory.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `range logging progresses only at the upper target and snapshots both sides without extra sets`() {
+        val directory = Files.createTempDirectory("workoutapp-ranged-session-test")
+        try {
+            val database = directory.resolve("workout.db")
+            val plannedId: String
+            val rangeId: String
+            val holdId: String
+            val workoutId: String
+            val sessionId: String
+            JdbcSqlExecutor(database).use { executor ->
+                val agent = JsonlCommandProcessor(WorkoutApplication(SqlWorkoutRepository(executor)))
+                plannedId = objectResult(agent, """
+                    {"op":"create_exercise","name":"Step","sets":4,"reps":8,"maxReps":10,"weightLb":5,"increaseLb":2,"decreaseLb":1}
+                """).string("id")
+                rangeId = objectResult(agent, """
+                    {"op":"create_exercise","name":"Split squat","sets":3,"reps":8,"maxReps":12,"targetSide":"PER_SIDE","weightLb":10,"increaseLb":2,"decreaseLb":1}
+                """).string("id")
+                holdId = objectResult(agent, """
+                    {"op":"create_exercise","name":"Side hold","sets":2,"targetType":"TIME","seconds":35,"targetSide":"PER_SIDE","weightLb":5,"increaseLb":1,"decreaseLb":1}
+                """).string("id")
+                workoutId = objectResult(agent, """{"op":"create_workout","name":"Generic workout"}""").string("id")
+                objectResult(agent, """{"op":"add_exercise","workoutId":"$workoutId","exerciseId":"$plannedId"}""")
+                val started = objectResult(agent, """
+                    {"op":"start_session","workoutId":"$workoutId","date":"2026-01-01","substitutions":{"$plannedId":"$rangeId"}}
+                """)
+                sessionId = started.string("id")
+                val ranged = started.elements("exercises").single().jsonObject
+                assertEquals("10", ranged.string("plannedMaxReps"))
+                assertEquals("BILATERAL", ranged.string("plannedTargetSide"))
+                assertEquals("3", ranged.string("performedSets"))
+                assertEquals("8", ranged.string("performedReps"))
+                assertEquals("12", ranged.string("performedMaxReps"))
+                assertEquals("PER_SIDE", ranged.string("performedTargetSide"))
+
+                val added = objectResult(agent, """{"op":"add_session_exercise","sessionId":"$sessionId","exerciseId":"$holdId"}""")
+                val hold = added.elements("exercises")[1].jsonObject
+                assertEquals("2", hold.string("performedSets"))
+                assertEquals("35", hold.string("performedSeconds"))
+                assertEquals("PER_SIDE", hold.string("performedTargetSide"))
+                assertEquals("true", hold.string("isAdHoc"))
+
+                val markRange = """{"op":"mark_exercise","sessionId":"$sessionId","plannedExerciseId":"$plannedId","outcome":"COMPLETED"}"""
+                assertEquals("upper_rep_target_required", assertFailsWith<WorkoutException> {
+                    objectResult(agent, markRange)
+                }.code)
+                val markHold = """{"op":"mark_exercise","sessionId":"$sessionId","plannedExerciseId":"$holdId","outcome":"COMPLETED"}"""
+                assertEquals("invalid_exercise_outcome", assertFailsWith<WorkoutException> {
+                    objectResult(agent, markHold.dropLast(1) + ""","upperRepTargetReached":true}""")
+                }.code)
+                objectResult(agent, markHold)
+                objectResult(agent, markRange.dropLast(1) + ""","upperRepTargetReached":false}""")
+            }
+            JdbcSqlExecutor(database).use { executor ->
+                val agent = JsonlCommandProcessor(WorkoutApplication(SqlWorkoutRepository(executor)))
+                fun weights() = arrayResult(agent, """{"op":"list_exercises"}""").associate {
+                    it.jsonObject.string("id") to it.jsonObject.double("weightLb")
+                }
+                val finished = objectResult(agent, """{"op":"finish_session","sessionId":"$sessionId"}""")
+                assertEquals("false", finished.elements("exercises").first().jsonObject.string("upperRepTargetReached"))
+                assertEquals(mapOf(plannedId to 5.0, rangeId to 10.0, holdId to 6.0), weights())
+
+                val next = objectResult(agent, """
+                    {"op":"start_session","workoutId":"$workoutId","date":"2026-01-02","substitutions":{"$plannedId":"$rangeId"}}
+                """).string("id")
+                objectResult(agent, """
+                    {"op":"update_exercise","id":"$rangeId","name":"Split squat","sets":4,"reps":6,"weightLb":10,"increaseLb":8,"decreaseLb":1}
+                """)
+                objectResult(agent, """
+                    {"op":"mark_exercise","sessionId":"$next","plannedExerciseId":"$plannedId","outcome":"COMPLETED","upperRepTargetReached":true}
+                """)
+                repeat(2) { objectResult(agent, """{"op":"finish_session","sessionId":"$next"}""") }
+                assertEquals(mapOf(plannedId to 5.0, rangeId to 12.0, holdId to 6.0), weights())
+                val history = arrayResult(agent, """{"op":"history"}""")
+                val latest = history.first().jsonObject.elements("exercises").single().jsonObject
+                assertEquals("true", latest.string("upperRepTargetReached"))
+                assertEquals("12", latest.string("performedMaxReps"))
+                assertEquals("PER_SIDE", latest.string("performedTargetSide"))
+                assertEquals("3", latest.string("performedSets"))
+                assertEquals(finished, history[1].jsonObject)
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
     }
 
     private fun resultElement(processor: JsonlCommandProcessor, line: String) =
