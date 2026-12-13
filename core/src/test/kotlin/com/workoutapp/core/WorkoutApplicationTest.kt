@@ -300,6 +300,63 @@ class WorkoutApplicationTest {
     }
 
     @Test
+    fun `only the unfinished performed entry can change and its result uses its own progression`() {
+        val planned = app.createExercise("Press", 3, 5, 50.0, 5.0, 2.5)
+        val substitute = app.createExercise("Hold", 1, 8, 20.0, 2.0, 1.0)
+        val extra = app.createExercise("Row", 2, 8, 15.0, 1.0, 1.0)
+        val workout = app.createWorkout("Strength")
+        app.addExerciseToWorkout(workout.id, planned.id)
+        val active = app.startSession(workout.id, substitutions = mapOf(planned.id to substitute.id))
+        val added = app.addExerciseToSession(active.id, extra.id).exercises.last()
+        app.updateSessionExercise(active.id, added.id, extra.copy(repCount = 12))
+        val logged = app.recordExerciseOutcome(active.id, extra.id, ExerciseOutcome.NOT_COMPLETED, "Skipped").exercises.last()
+        assertEquals(12, logged.performedRepCount)
+        assertEquals("logged_exercise", assertFailsWith<WorkoutException> {
+            app.updateSessionExercise(active.id, logged.id, extra)
+        }.code)
+
+        val entry = active.exercises.first()
+        val hold = substitute.copy(
+            targetType = ExerciseTargetType.TIME, durationSeconds = 30, targetSide = TargetSide.PER_SIDE,
+            currentWeightLb = 10.0, decreaseLb = 4.0,
+        )
+        val updated = app.updateSessionExercise(active.id, entry.id, hold)
+        assertEquals(logged, updated.exercises.last())
+        assertEquals(hold, updated.exercises.first().performedExercise())
+        assertEquals(planned.id, updated.exercises.first().plannedExerciseId)
+        assertEquals(50.0, updated.exercises.first().plannedWeightLb)
+        app.recordExerciseOutcome(active.id, planned.id, ExerciseOutcome.TOO_HARD)
+        app.finishSession(active.id)
+        assertEquals(planned, repository.exercises[planned.id])
+        assertEquals(substitute.copy(currentWeightLb = 16.0), repository.exercises[substitute.id])
+        assertEquals(extra, repository.exercises[extra.id])
+        assertEquals("inactive_session", assertFailsWith<WorkoutException> {
+            app.updateSessionExercise(active.id, entry.id, substitute)
+        }.code)
+    }
+
+    @Test
+    fun `stale or invalid session targets cannot change the session or plan`() {
+        val exercise = app.createExercise("Row", 3, 8, 20.0, 2.5, 1.0)
+        val workout = app.createWorkout("Strength")
+        app.addExerciseToWorkout(workout.id, exercise.id)
+        val session = app.startSession(workout.id)
+        val entry = session.exercises.single()
+        assertFailsWith<WorkoutException> { app.updateSessionExercise(session.id, "missing", exercise) }
+        for (invalid in listOf(
+            exercise.copy(id = "other"), exercise.copy(maxRepCount = 7),
+            exercise.copy(currentWeightLb = Double.NaN), exercise.copy(durationSeconds = 0),
+        )) {
+            assertFailsWith<WorkoutException> { app.updateSessionExercise(session.id, entry.id, invalid) }
+        }
+        assertEquals(session, app.activeSession())
+        app.updateSessionExercise(session.id, entry.id, exercise.copy(currentWeightLb = 15.0))
+        app.cancelSession(session.id)
+        assertEquals(exercise, app.listExercises().single())
+        assertTrue(app.history().isEmpty())
+    }
+
+    @Test
     fun `cancelling active session applies no progression and clears active state`() {
         val exercise = app.createExercise("Cancel Press", 3, 5, 100.0, 5.0, 5.0)
         val workout = app.createWorkout("Cancel Test")

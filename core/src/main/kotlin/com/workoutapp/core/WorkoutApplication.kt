@@ -215,6 +215,39 @@ class WorkoutApplication(
         ).also(repository::insertSession)
     }
 
+    fun updateSessionExercise(
+        sessionId: String,
+        sessionExerciseId: String,
+        targets: Exercise,
+    ): WorkoutSession = repository.transaction {
+        val session = requireActiveSession(sessionId)
+        val entry = session.exercises.firstOrNull { it.id == sessionExerciseId }
+            ?: throw WorkoutException("missing_session_exercise", "The exercise is not in this session")
+        if (entry.outcome != null) {
+            throw WorkoutException("logged_exercise", "Targets cannot change after an outcome is recorded")
+        }
+        if (targets.id != entry.performedExerciseId || targets.name != entry.performedExerciseName) {
+            throw WorkoutException("invalid_session_exercise", "Only the targets of this exercise can change")
+        }
+        validateExerciseValues(
+            targets.name, targets.setCount, targets.repCount, targets.currentWeightLb, targets.increaseLb,
+            targets.decreaseLb, targets.durationSeconds, targets.targetType, targets.maxRepCount,
+        )
+        val edited = entry.copy(
+            performedSetCount = targets.setCount,
+            performedRepCount = targets.repCount,
+            performedWeightLb = targets.currentWeightLb,
+            performedIncreaseLb = targets.increaseLb,
+            performedDecreaseLb = targets.decreaseLb,
+            performedTargetType = targets.targetType,
+            performedDurationSeconds = targets.durationSeconds,
+            performedMaxRepCount = targets.maxRepCount,
+            performedTargetSide = targets.targetSide,
+        )
+        session.copy(exercises = session.exercises.map { if (it.id == entry.id) edited else it })
+            .also(repository::updateSession)
+    }
+
     fun recordExerciseOutcome(
         sessionId: String,
         plannedExerciseId: String,
