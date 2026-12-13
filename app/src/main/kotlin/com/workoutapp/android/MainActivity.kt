@@ -60,9 +60,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +103,8 @@ private fun WorkoutApp(viewModel: WorkoutViewModel) {
     val state = viewModel.state
     val snackbarHostState = remember { SnackbarHostState() }
 
+    // Keep unsaved notes and scroll position while the session editor is open.
+    val sessionState = key(state.activeSession?.id) { rememberSaveableStateHolder() }
     val openProgram = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::previewProgram)
     }
@@ -141,7 +145,7 @@ private fun WorkoutApp(viewModel: WorkoutViewModel) {
         AppScreen.EXERCISE_FORM -> FormScaffold(
             snackbarHostState,
             "Exercise",
-            onBack = { viewModel.navigate(if (state.activeSession != null) AppScreen.ACTIVE_SESSION else AppScreen.PLANS) },
+            onBack = { viewModel.navigate(if (state.editingSessionExerciseId != null) AppScreen.ACTIVE_SESSION else AppScreen.PLANS) },
         ) {
             ExerciseFormScreen(state, viewModel)
         }
@@ -149,7 +153,7 @@ private fun WorkoutApp(viewModel: WorkoutViewModel) {
             WorkoutFormScreen(state, viewModel)
         }
         AppScreen.ACTIVE_SESSION -> FormScaffold(snackbarHostState, "Active workout", onBack = { viewModel.navigate(AppScreen.TODAY) }) {
-            ActiveSessionScreen(state, viewModel)
+            sessionState.SaveableStateProvider("active") { ActiveSessionScreen(state, viewModel) }
         }
     }
 }
@@ -513,7 +517,11 @@ private fun HistoryCard(session: WorkoutSession) {
 
 @Composable
 private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewModel) {
-    val existing = state.exercises.firstOrNull { it.id == state.editingExerciseId }
+    val session = state.activeSession
+    val entry = state.editingSessionExerciseId?.let { id ->
+        session?.exercises?.firstOrNull { it.id == id } ?: return
+    }
+    val existing = entry?.performedExercise() ?: state.exercises.firstOrNull { it.id == state.editingExerciseId }
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var sets by remember(existing?.id) { mutableStateOf(existing?.setCount?.toString() ?: "3") }
     var reps by remember(existing?.id) { mutableStateOf(existing?.repCount?.toString() ?: "8") }
@@ -522,14 +530,19 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
     var targetSide by remember(existing?.id) { mutableStateOf(existing?.targetSide ?: TargetSide.BILATERAL) }
     var seconds by remember(existing?.id) { mutableStateOf(existing?.durationSeconds?.toString() ?: "60") }
     var targetType by remember(existing?.id) { mutableStateOf(existing?.targetType ?: ExerciseTargetType.REPS) }
-    var weight by remember(existing?.id) { mutableStateOf(existing?.currentWeightLb?.prettyLb() ?: "0") }
-    var increase by remember(existing?.id) { mutableStateOf(existing?.increaseLb?.prettyLb() ?: "0") }
-    var decrease by remember(existing?.id) { mutableStateOf(existing?.decreaseLb?.prettyLb() ?: "0") }
+    var weight by remember(existing?.id) { mutableStateOf(existing?.currentWeightLb?.toString()?.removeSuffix(".0") ?: "0") }
+    var increase by remember(existing?.id) { mutableStateOf(existing?.increaseLb?.toString()?.removeSuffix(".0") ?: "0") }
+    var decrease by remember(existing?.id) { mutableStateOf(existing?.decreaseLb?.toString()?.removeSuffix(".0") ?: "0") }
 
     FormColumn {
-        Text(if (existing == null) "New exercise" else "Edit exercise", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("Settings are shared everywhere this exercise is used.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (entry != null) {
+            Text(entry.performedExerciseName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("This workout only. To change future targets, edit the exercise in Plans.")
+        } else {
+            Text(if (existing == null) "New exercise" else "Edit exercise", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("These settings apply to future workouts wherever this exercise is used.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
         Text("Target", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         TargetTypePicker(targetType == ExerciseTargetType.TIME, isRange) { timed, range ->
             targetType = if (timed) ExerciseTargetType.TIME else ExerciseTargetType.REPS
@@ -547,8 +560,11 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
         if (isRange) {
             NumberField("Maximum reps", maxReps, { maxReps = it }, Modifier.fillMaxWidth())
         }
-        NumberField("Current weight (lb)", weight, { weight = it }, Modifier.fillMaxWidth())
+        NumberField(if (entry != null) "Weight this workout (lb)" else "Current weight (lb)", weight, { weight = it }, Modifier.fillMaxWidth())
         Text("Progressive overload", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (entry != null) {
+            Text("When you finish, your result applies these amounts once to the plan weight. Future workouts keep their progression settings.")
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             NumberField("Increase by (lb)", increase, { increase = it }, Modifier.weight(1f))
             NumberField("Decrease by (lb)", decrease, { decrease = it }, Modifier.weight(1f))
@@ -563,17 +579,26 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
                 val parsedWeight = weight.toDoubleOrNull() ?: -1.0
                 val parsedIncrease = increase.toDoubleOrNull() ?: -1.0
                 val parsedDecrease = decrease.toDoubleOrNull() ?: -1.0
-                if (existing == null) viewModel.createExercise(name, parsedSets, parsedReps, parsedWeight, parsedIncrease, parsedDecrease, targetType, parsedSeconds, parsedMax, targetSide)
-                else viewModel.updateExercise(existing.id, name, parsedSets, parsedReps, parsedWeight, parsedIncrease, parsedDecrease, targetType, parsedSeconds, parsedMax, targetSide)
+                if (existing == null) {
+                    viewModel.createExercise(name, parsedSets, parsedReps, parsedWeight, parsedIncrease, parsedDecrease, targetType, parsedSeconds, parsedMax, targetSide)
+                } else {
+                    val edited = existing.copy(
+                        name = name, setCount = parsedSets, repCount = parsedReps, currentWeightLb = parsedWeight,
+                        increaseLb = parsedIncrease, decreaseLb = parsedDecrease, targetType = targetType,
+                        durationSeconds = parsedSeconds, maxRepCount = parsedMax, targetSide = targetSide,
+                    )
+                    if (entry != null) viewModel.updateSessionExercise(checkNotNull(session).id, entry.id, edited)
+                    else viewModel.updateExercise(edited)
+                }
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(Icons.Default.Save, contentDescription = null)
             Spacer(Modifier.width(6.dp))
-            Text("Save exercise")
+            Text(if (entry != null) "Save for this workout" else "Save exercise")
         }
-        existing?.let {
-            OutlinedButton(onClick = { if (viewModel.archiveExercise(it.id)) viewModel.navigate(AppScreen.PLANS) }, modifier = Modifier.fillMaxWidth()) {
+        if (entry == null && existing != null) {
+            OutlinedButton(onClick = { if (viewModel.archiveExercise(existing.id)) viewModel.navigate(AppScreen.PLANS) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Archive exercise")
             }
         }
@@ -669,7 +694,7 @@ private fun WorkoutFormScreen(state: WorkoutUiState, viewModel: WorkoutViewModel
 @Composable
 private fun ActiveSessionScreen(state: WorkoutUiState, viewModel: WorkoutViewModel) {
     val session = state.activeSession ?: return
-    var sessionNote by remember(session.id) { mutableStateOf(session.note) }
+    var sessionNote by rememberSaveable(session.id) { mutableStateOf(session.note) }
     var showCancelConfirmation by remember(session.id) { mutableStateOf(false) }
     var showAddExercise by remember(session.id) { mutableStateOf(false) }
     var exerciseToRemove by remember(session.id) { mutableStateOf<SessionExercise?>(null) }
@@ -680,7 +705,7 @@ private fun ActiveSessionScreen(state: WorkoutUiState, viewModel: WorkoutViewMod
         session.exercises.sortedBy { it.position }.forEach { entry ->
             SessionExerciseCard(
                 entry = entry,
-                onEdit = { viewModel.navigate(AppScreen.EXERCISE_FORM, exerciseId = entry.performedExerciseId) },
+                onEdit = { viewModel.navigate(AppScreen.EXERCISE_FORM, sessionExerciseId = entry.id) },
                 onMark = { outcome, note, upperReached ->
                     viewModel.markExercise(session.id, entry.plannedExerciseId, outcome, note, upperReached)
                 },
@@ -782,7 +807,7 @@ private fun SessionExerciseCard(
     onMark: (ExerciseOutcome, String, Boolean?) -> Unit,
     onRemove: () -> Unit,
 ) {
-    var note by remember(entry.id) { mutableStateOf(entry.note) }
+    var note by rememberSaveable(entry.id) { mutableStateOf(entry.note) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
@@ -804,8 +829,10 @@ private fun SessionExerciseCard(
                     }
                     Text(entry.targetSummary(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit exercise")
+                if (entry.outcome == null) {
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit exercise for this workout")
+                    }
                 }
             }
             val bothSides = entry.performedTargetSide == TargetSide.PER_SIDE

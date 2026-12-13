@@ -23,7 +23,7 @@ Each exercise contains:
 - Progressive overload increase amount
 - Progressive overload decrease amount
 
-Exercise settings are shared wherever the same exercise is reused. If an exercise appears in multiple workouts, changing its settings or current weight affects all of those workouts. Switching target modes preserves the previous value for each mode.
+Exercise settings in Plans are shared wherever the same exercise is reused. If an exercise appears in multiple workouts, changing its settings or current weight affects all of those workouts. Switching target modes preserves the previous value for each mode.
 
 The initial version only needs to support weight-based exercises using pounds; a target may be reps or time.
 
@@ -62,7 +62,9 @@ The app should track which workouts were completed on each calendar day and prov
 
 An active workout can be cancelled. Cancellation does not apply progression and does not appear as a completed workout in history.
 
-Exercise settings may be edited while a workout is active. The active session uses the exercise snapshot captured at start, so those edits affect future workouts rather than changing what is currently being logged.
+In **Active workout**, edit an unfinished exercise to change its weight, sets, fixed reps, rep range, hold duration, side target, or progression amounts for this session. The entry keeps those values on resume and in history. Recording an outcome locks its targets. Use **Plans** to edit the shared exercise for future sessions. Those edits leave active and past entries unchanged.
+
+Finishing applies the session’s progression amounts to the performed exercise’s current plan weight. For example, if the plan calls for 50 lb and the user logs 40 lb with a 5 lb increase, a qualifying completion records 40 lb in history and sets the next target to 55 lb.
 
 ## Progressive overload rules
 

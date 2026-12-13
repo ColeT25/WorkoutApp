@@ -84,7 +84,7 @@ Primary screens are:
 - Workout customization before and during a session, including temporary substitutions and additions.
 - Session history.
 
-Workout structure, schedule, and workout-name editing are disabled while a workout session is active, but exercise settings remain editable. Active sessions use their start-time snapshots, so exercise edits affect future sessions only. A session can be cancelled without progression. If the application is interrupted, the active session remains resumable.
+Workout structure, schedule, and workout-name editing are disabled while a workout session is active, but exercise settings remain editable. Plans edits affect future sessions only. The active workout editor loads the performed snapshot and updates it by session and entry ID while the entry has no outcome. The original planned snapshot stays intact. A session can be cancelled without progression. If the application is interrupted, the active session remains resumable.
 
 ## Headless agent client
 
@@ -170,8 +170,8 @@ Sessions may also contain workout-level notes.
 When a session is finalized:
 
 - Every planned exercise must have an outcome.
-- Completed increases the performed exercise's current weight by its increase amount.
-- Too hard decreases the performed exercise's current weight by its decrease amount.
+- Completed adds the session’s increase amount to the performed exercise’s current plan weight. Rep ranges require reaching the upper target.
+- Too hard subtracts the session’s decrease amount from the performed exercise’s current plan weight.
 - Not completed leaves the performed exercise's current weight unchanged.
 - Weight cannot fall below zero.
 - Each exercise receives at most one adjustment for that session.

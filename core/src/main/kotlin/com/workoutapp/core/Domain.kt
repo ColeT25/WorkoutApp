@@ -91,7 +91,21 @@ data class SessionExercise(
     val performedMaxRepCount: Int? = null,
     val performedTargetSide: TargetSide = TargetSide.BILATERAL,
     val upperRepTargetReached: Boolean? = null,
-)
+) {
+    fun performedExercise() = Exercise(
+        id = performedExerciseId,
+        name = performedExerciseName,
+        setCount = performedSetCount,
+        repCount = performedRepCount,
+        currentWeightLb = performedWeightLb,
+        increaseLb = performedIncreaseLb,
+        decreaseLb = performedDecreaseLb,
+        targetType = performedTargetType,
+        durationSeconds = performedDurationSeconds,
+        maxRepCount = performedMaxRepCount,
+        targetSide = performedTargetSide,
+    )
+}
 
 data class WorkoutSession(
     val id: String,
