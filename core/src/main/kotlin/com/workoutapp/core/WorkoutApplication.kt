@@ -25,12 +25,12 @@ class WorkoutApplication(
         durationSeconds: Int = DEFAULT_DURATION_SECONDS,
         maxRepCount: Int? = null,
         targetSide: TargetSide = TargetSide.BILATERAL,
-    ): Exercise {
+    ): Exercise = repository.transaction {
         validateExerciseValues(name, setCount, repCount, currentWeightLb, increaseLb, decreaseLb, durationSeconds, targetType, maxRepCount)
         if (repository.listExercises(includeArchived = true).any { it.name.equals(name.trim(), ignoreCase = true) }) {
             throw WorkoutException("duplicate_exercise", "An exercise with this name already exists")
         }
-        return Exercise(
+        Exercise(
             id = ids.nextId(),
             name = name.trim(),
             setCount = setCount,
@@ -57,7 +57,7 @@ class WorkoutApplication(
         durationSeconds: Int = DEFAULT_DURATION_SECONDS,
         maxRepCount: Int? = null,
         targetSide: TargetSide = TargetSide.BILATERAL,
-    ): Exercise {
+    ): Exercise = repository.transaction {
         val existing = requireExercise(id)
         validateExerciseValues(name, setCount, repCount, currentWeightLb, increaseLb, decreaseLb, durationSeconds, targetType, maxRepCount)
         if (repository.listExercises(includeArchived = true).any {
@@ -66,7 +66,7 @@ class WorkoutApplication(
         ) {
             throw WorkoutException("duplicate_exercise", "An exercise with this name already exists")
         }
-        return existing.copy(
+        existing.copy(
             name = name.trim(),
             setCount = setCount,
             repCount = repCount,
@@ -80,12 +80,48 @@ class WorkoutApplication(
         ).also(repository::updateExercise)
     }
 
-    fun archiveExercise(id: String): Exercise {
+    fun setMovementLadder(id: String, rungs: List<MovementRung>): Exercise = repository.transaction {
+        ensureNoActiveSession()
         val exercise = requireExercise(id)
+        if (exercise.archived) throw WorkoutException("archived_exercise", "Archived exercises cannot use a ladder")
+        val ladder = if (rungs.isEmpty()) null else {
+            val currentId = exercise.movementLadder?.current?.exerciseId
+            MovementLadder(rungs.toList(), rungs.indexOfFirst { it.exerciseId == currentId }.coerceAtLeast(0))
+                .also { ladder ->
+                    ladder.validate()
+                    val active = repository.listExercises()
+                    if (active.any { linked -> linked.movementLadder?.rungs?.any { it.exerciseId == id } == true }) {
+                        throw WorkoutException("invalid_ladder", "This exercise is already used as a movement in a ladder.")
+                    }
+                    val available = active.filter { it.id != id && it.movementLadder == null }.map { it.id }.toSet()
+                    if (ladder.rungs.any { it.exerciseId !in available }) {
+                        throw WorkoutException("invalid_ladder", "Link active movements that do not have ladders of their own.")
+                    }
+                }
+        }
+        exercise.copy(movementLadder = ladder).also(repository::updateExercise)
+    }
+
+    fun selectEasierMovement(id: String, rung: Int): Exercise = repository.transaction {
+        ensureNoActiveSession()
+        val exercise = requireExercise(id)
+        val ladder = requireLadder(exercise)
+        validateEasierRung(rung, ladder.currentRung)
+        exercise.copy(movementLadder = ladder.copy(currentRung = rung)).also(repository::updateExercise)
+    }
+
+    fun archiveExercise(id: String): Exercise = repository.transaction {
+        val exercise = requireExercise(id)
+        if (exercise.movementLadder != null && activeSession() != null) {
+            throw WorkoutException("active_session", "Finish or cancel the active workout before archiving a ladder.")
+        }
         if (repository.listWorkouts().any { workout -> workout.exercises.any { it.exerciseId == id } }) {
             throw WorkoutException("exercise_in_use", "Remove the exercise from active workouts before archiving it")
         }
-        return exercise.copy(archived = true).also(repository::updateExercise)
+        if (repository.listExercises().any { it.movementLadder?.rungs?.any { rung -> rung.exerciseId == id } == true }) {
+            throw WorkoutException("exercise_in_use", "Remove the movement from active ladders before archiving it")
+        }
+        exercise.copy(archived = true).also(repository::updateExercise)
     }
 
     fun createWorkout(name: String): Workout {
@@ -168,7 +204,7 @@ class WorkoutApplication(
         localDate: String = clock.today(),
         substitutions: Map<String, String> = emptyMap(),
         additionalExerciseIds: List<String> = emptyList(),
-    ): WorkoutSession {
+    ): WorkoutSession = repository.transaction {
         ensureNoActiveSession()
         val workout = requireWorkout(workoutId)
         if (workout.archived) throw WorkoutException("archived_workout", "Archived workouts cannot be started")
@@ -205,15 +241,51 @@ class WorkoutApplication(
             }
             snapshotExercise(sessionExercises.size + offset, exercise, isAdHoc = true)
         }
-        return WorkoutSession(
+        val entries = sessionExercises + additionalSessionExercises
+        if (entries.distinctBy { it.performedExerciseId }.size != entries.size) {
+            throw WorkoutException("duplicate_session_exercise", "A movement can only be performed once in a session")
+        }
+        WorkoutSession(
             id = ids.nextId(),
             workoutId = workout.id,
             workoutName = workout.name,
             localDate = localDate,
             startedAt = clock.now(),
-            exercises = sessionExercises + additionalSessionExercises,
+            exercises = entries,
         ).also(repository::insertSession)
     }
+
+    fun selectEasierSessionMovement(sessionId: String, sessionExerciseId: String, rung: Int): WorkoutSession =
+        repository.transaction {
+            val session = requireActiveSession(sessionId)
+            val entry = session.exercises.firstOrNull { it.id == sessionExerciseId }
+                ?: throw WorkoutException("missing_session_exercise", "The exercise is not in this session")
+            if (entry.outcome != null) throw WorkoutException("logged_exercise", "The movement cannot change after logging")
+            val level = entry.performedMovementLevel
+                ?: throw WorkoutException("invalid_ladder", "This exercise does not use a movement ladder")
+            validateEasierRung(rung, level.rung)
+            val owner = requireExercise(level.ladderExerciseId)
+            val ladder = requireLadder(owner)
+            val movement = ladder.rungs[rung]
+            if (session.exercises.any { it.id != entry.id && it.performedExerciseId == movement.exerciseId }) {
+                throw WorkoutException("duplicate_session_exercise", "A movement can only be performed once in a session")
+            }
+            val performed = movement.applyTo(requireExercise(movement.exerciseId))
+            val updated = entry.copy(
+                performedExerciseId = performed.id,
+                performedExerciseName = performed.name,
+                performedSetCount = performed.setCount,
+                performedRepCount = performed.repCount,
+                performedTargetType = performed.targetType,
+                performedDurationSeconds = performed.durationSeconds,
+                performedMaxRepCount = performed.maxRepCount,
+                performedTargetSide = performed.targetSide,
+                performedWeightLb = performed.currentWeightLb,
+                performedMovementLevel = ladder.level(owner.id, rung),
+            )
+            session.copy(exercises = session.exercises.map { if (it.id == entry.id) updated else it })
+                .also(repository::updateSession)
+        }
 
     fun updateSessionExercise(
         sessionId: String,
@@ -228,6 +300,11 @@ class WorkoutApplication(
         }
         if (targets.id != entry.performedExerciseId || targets.name != entry.performedExerciseName) {
             throw WorkoutException("invalid_session_exercise", "Only the targets of this exercise can change")
+        }
+        if (entry.performedMovementLevel != null &&
+            (targets.currentWeightLb != 0.0 || targets.increaseLb != 0.0 || targets.decreaseLb != 0.0)
+        ) {
+            throw WorkoutException("invalid_session_exercise", "Movement ladder entries use bodyweight targets.")
         }
         validateExerciseValues(
             targets.name, targets.setCount, targets.repCount, targets.currentWeightLb, targets.increaseLb,
@@ -285,6 +362,13 @@ class WorkoutApplication(
             throw WorkoutException("duplicate_session_exercise", "An exercise can only appear once in a session")
         }
         val entry = snapshotExercise(session.exercises.size, exercise, isAdHoc = true)
+        if (session.exercises.any {
+                it.performedExerciseId == entry.performedExerciseId ||
+                    it.performedMovementLevel?.ladderExerciseId == exerciseId
+            }
+        ) {
+            throw WorkoutException("duplicate_session_exercise", "An exercise can only appear once in a session")
+        }
         val updated = session.copy(exercises = session.exercises + entry)
         repository.updateSession(updated)
         updated
@@ -310,7 +394,11 @@ class WorkoutApplication(
         return session.copy(note = note).also(repository::updateSession)
     }
 
-    fun finishSession(sessionId: String, note: String? = null): WorkoutSession = repository.transaction {
+    fun finishSession(
+        sessionId: String,
+        note: String? = null,
+        advanceMovementEntryIds: Set<String> = emptySet(),
+    ): WorkoutSession = repository.transaction {
         val session = repository.getSession(sessionId)
             ?: throw WorkoutException("missing_session", "Session not found")
         if (session.status == SessionStatus.COMPLETED || session.status == SessionStatus.CANCELLED) {
@@ -320,7 +408,23 @@ class WorkoutApplication(
         if (incomplete.isNotEmpty()) {
             throw WorkoutException("incomplete_session", "Every exercise must have an outcome before finishing")
         }
-        session.exercises.forEach { entry ->
+        val entries = session.exercises.associateBy { it.id }
+        advanceMovementEntryIds.forEach { id ->
+            val entry = entries[id]
+            val level = entry?.performedMovementLevel
+            if (entry == null || level == null || !entry.canAdvanceMovement()) {
+                throw WorkoutException("movement_not_ready", "Complete the current rung's advancement target before advancing.")
+            }
+            val exercise = requireExercise(level.ladderExerciseId)
+            val ladder = requireLadder(exercise)
+            if (ladder.currentRung != level.rung || ladder.current.exerciseId != entry.performedExerciseId ||
+                ladder.current.sets != level.sets || ladder.current.target != level.target || ladder.rungs.size != level.rungCount
+            ) {
+                throw WorkoutException("movement_not_ready", "The ladder changed since the session began.")
+            }
+            repository.updateExercise(exercise.copy(movementLadder = ladder.copy(currentRung = level.rung + 1)))
+        }
+        session.exercises.filter { it.performedMovementLevel == null }.forEach { entry ->
             val exercise = requireExercise(entry.performedExerciseId)
             val adjustment = when (entry.outcome) {
                 ExerciseOutcome.COMPLETED -> if (entry.performedMaxRepCount == null || entry.upperRepTargetReached == true) {
@@ -373,33 +477,52 @@ class WorkoutApplication(
     private fun snapshotExercise(
         position: Int,
         planned: Exercise,
-        performed: Exercise = planned,
+        selected: Exercise = planned,
         isAdHoc: Boolean = false,
-    ) = SessionExercise(
-        id = ids.nextId(),
-        position = position,
-        plannedExerciseId = planned.id,
-        plannedExerciseName = planned.name,
-        plannedSetCount = planned.setCount,
-        plannedRepCount = planned.repCount,
-        plannedWeightLb = planned.currentWeightLb,
-        performedExerciseId = performed.id,
-        performedExerciseName = performed.name,
-        performedSetCount = performed.setCount,
-        performedRepCount = performed.repCount,
-        performedWeightLb = performed.currentWeightLb,
-        performedIncreaseLb = performed.increaseLb,
-        performedDecreaseLb = performed.decreaseLb,
-        plannedTargetType = planned.targetType,
-        plannedDurationSeconds = planned.durationSeconds,
-        performedTargetType = performed.targetType,
-        performedDurationSeconds = performed.durationSeconds,
-        isAdHoc = isAdHoc,
-        plannedMaxRepCount = planned.maxRepCount,
-        plannedTargetSide = planned.targetSide,
-        performedMaxRepCount = performed.maxRepCount,
-        performedTargetSide = performed.targetSide,
-    )
+    ): SessionExercise {
+        val plannedTarget = planned.movementLadder?.current?.let { it.applyTo(planned) } ?: planned
+        val ladder = selected.movementLadder
+        val performed = ladder?.current?.let { it.applyTo(requireExercise(it.exerciseId)) } ?: selected
+        return SessionExercise(
+            id = ids.nextId(),
+            position = position,
+            plannedExerciseId = planned.id,
+            plannedExerciseName = planned.name,
+            plannedSetCount = plannedTarget.setCount,
+            plannedRepCount = plannedTarget.repCount,
+            plannedWeightLb = plannedTarget.currentWeightLb,
+            performedExerciseId = performed.id,
+            performedExerciseName = performed.name,
+            performedSetCount = performed.setCount,
+            performedRepCount = performed.repCount,
+            performedWeightLb = performed.currentWeightLb,
+            performedIncreaseLb = performed.increaseLb,
+            performedDecreaseLb = performed.decreaseLb,
+            plannedTargetType = plannedTarget.targetType,
+            plannedDurationSeconds = plannedTarget.durationSeconds,
+            performedTargetType = performed.targetType,
+            performedDurationSeconds = performed.durationSeconds,
+            isAdHoc = isAdHoc,
+            plannedMaxRepCount = plannedTarget.maxRepCount,
+            plannedTargetSide = plannedTarget.targetSide,
+            performedMaxRepCount = performed.maxRepCount,
+            performedTargetSide = performed.targetSide,
+            performedMovementLevel = ladder?.level(selected.id, ladder.currentRung),
+        )
+    }
+
+    private fun MovementLadder.level(ownerId: String, rung: Int): MovementLevel {
+        val movement = rungs[rung]
+        return MovementLevel(ownerId, rung, rungs.size, movement.sets, movement.target, rung == currentRung)
+    }
+
+    private fun requireLadder(exercise: Exercise): MovementLadder = exercise.movementLadder
+        ?.takeUnless { exercise.archived }
+        ?: throw WorkoutException("invalid_ladder", "This exercise does not have an active movement ladder.")
+
+    private fun validateEasierRung(rung: Int, current: Int) {
+        if (rung !in 0 until current) throw WorkoutException("invalid_ladder", "Choose a rung earlier in the ladder.")
+    }
 
     private fun ensureNoActiveSession() {
         if (repository.listSessions().any { it.status == SessionStatus.ACTIVE }) {

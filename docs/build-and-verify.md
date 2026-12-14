@@ -55,3 +55,14 @@ Use an isolated debug installation and generic exercises.
 4. Export the program, use Android’s document picker to reopen it in import preview, and check both targets. Import the document into an empty headless database and compare its export.
 
 The JVM checks cover progression, SQLite persistence and restart, legacy schema upgrades, and program transfer. The debug APK uses local signing unless stable signing is configured. Verify details of the physical phone’s document provider and stable-signed in-place updates on a test device.
+
+## Movement ladder smoke check
+
+Use an empty app installation on an Android emulator.
+
+1. In **Plans**, create an exercise to own the ladder and at least two reusable movements. Open the owner and choose **Set up a movement ladder**. Add a rep range and a timed hold on separate rungs. Add the ladder owner to a workout.
+2. Log the range within its bounds and finish. Start again and check that the same rung is selected. Reach the upper target on every set, select **Advance to the next rung when I finish**, and finish.
+3. Start again and check the timed hold and **Final rung** label. Choose an easier rung for this workout. After finishing, start another workout to verify that it uses the timed hold. Check that History records the movement, target, and rung performed in each session.
+4. Export the plan from Android's **Plans** screen and open it in import preview. Check the linked movements, targets, and current rung. An empty headless database can import the same file and export it back.
+
+The automated Android UI test runs with `bash ./gradlew :app:connectedDebugAndroidTest` on an isolated emulator with a fresh app installation. The JVM and headless tests cover SQLite migration, reopening a database, program round-trip and reconciliation.

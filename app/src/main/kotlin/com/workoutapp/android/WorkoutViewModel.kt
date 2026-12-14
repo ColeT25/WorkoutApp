@@ -12,6 +12,7 @@ import com.workoutapp.core.DEFAULT_DURATION_SECONDS
 import com.workoutapp.core.Exercise
 import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.MovementRung
 import com.workoutapp.core.TargetSide
 import com.workoutapp.core.ProgramExerciseAction
 import com.workoutapp.core.ProgramImportPreview
@@ -188,6 +189,18 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         navigate(AppScreen.PLANS)
     }
 
+    fun setMovementLadder(id: String, rungs: List<MovementRung>) = runAction {
+        applicationCore.setMovementLadder(id, rungs)
+    }
+
+    fun selectEasierMovement(id: String, rung: Int) = runAction {
+        applicationCore.selectEasierMovement(id, rung)
+    }
+
+    fun selectEasierSessionMovement(sessionId: String, entryId: String, rung: Int) = runAction {
+        applicationCore.selectEasierSessionMovement(sessionId, entryId, rung)
+    }
+
     fun updateSessionExercise(sessionId: String, entryId: String, targets: Exercise) = runAction {
         applicationCore.updateSessionExercise(sessionId, entryId, targets)
         navigate(AppScreen.ACTIVE_SESSION)
@@ -236,8 +249,8 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
 
     fun setSessionNote(sessionId: String, note: String) = runAction { applicationCore.setSessionNote(sessionId, note) }
 
-    fun finishSession(sessionId: String, note: String) = runAction {
-        applicationCore.finishSession(sessionId, note)
+    fun finishSession(sessionId: String, note: String, advanceMovementEntryIds: Set<String>) = runAction {
+        applicationCore.finishSession(sessionId, note, advanceMovementEntryIds)
         navigate(AppScreen.TODAY)
     }
 

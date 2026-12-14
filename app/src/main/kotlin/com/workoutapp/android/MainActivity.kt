@@ -42,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -307,7 +308,7 @@ private fun WorkoutStartDialog(
                         ) {
                             Column(Modifier.fillMaxWidth()) {
                                 Text(exercise.name, fontWeight = FontWeight.SemiBold)
-                                Text(exercise.targetSummary(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(exercise.targetSummary(exerciseById), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -342,7 +343,7 @@ private fun WorkoutStartDialog(
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(exercise.name, fontWeight = FontWeight.SemiBold)
-                                    Text(exercise.targetSummary(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(exercise.targetSummary(exerciseById), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(onClick = { additionalIds = additionalIds - id }) { Text("Remove") }
                             }
@@ -434,7 +435,7 @@ private fun PlansScreen(
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(exercise.name, fontWeight = FontWeight.Bold)
-                            Text(exercise.targetSummary(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(exercise.targetSummary(state.exercises.associateBy { it.id }), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Icon(Icons.Default.Edit, contentDescription = "Edit exercise", tint = MaterialTheme.colorScheme.primary)
                     }
@@ -522,6 +523,9 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
         session?.exercises?.firstOrNull { it.id == id } ?: return
     }
     val existing = entry?.performedExercise() ?: state.exercises.firstOrNull { it.id == state.editingExerciseId }
+    val ladder = existing?.movementLadder
+    var editLadder by remember(existing?.id) { mutableStateOf(false) }
+    var chooseEasier by remember(existing?.id) { mutableStateOf(false) }
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var sets by remember(existing?.id) { mutableStateOf(existing?.setCount?.toString() ?: "3") }
     var reps by remember(existing?.id) { mutableStateOf(existing?.repCount?.toString() ?: "8") }
@@ -543,31 +547,49 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
             Text("These settings apply to future workouts wherever this exercise is used.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         }
-        Text("Target", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        TargetTypePicker(targetType == ExerciseTargetType.TIME, isRange) { timed, range ->
-            targetType = if (timed) ExerciseTargetType.TIME else ExerciseTargetType.REPS
-            isRange = range
-        }
-        TargetSidePicker(targetSide) { targetSide = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            NumberField("Sets", sets, { sets = it }, Modifier.weight(1f))
-            if (targetType == ExerciseTargetType.REPS) {
-                NumberField(if (isRange) "Minimum reps" else "Reps", reps, { reps = it }, Modifier.weight(1f))
-            } else {
-                NumberField("Seconds per set", seconds, { seconds = it }, Modifier.weight(1f))
+        if (existing != null && entry == null) {
+            Text(if (ladder == null) "Weight progression" else "Movement ladder", fontWeight = FontWeight.SemiBold)
+            if (ladder != null) {
+                Text(existing.targetSummary(state.exercises.associateBy { it.id }))
+            }
+            OutlinedButton(onClick = { editLadder = true }, enabled = state.activeSession == null) {
+                Text(if (ladder == null) "Set up a movement ladder" else "Edit ladder")
+            }
+            if (ladder != null && ladder.currentRung > 0) {
+                TextButton(onClick = { chooseEasier = true }, enabled = state.activeSession == null) {
+                    Text("Choose an easier rung")
+                }
             }
         }
-        if (isRange) {
-            NumberField("Maximum reps", maxReps, { maxReps = it }, Modifier.fillMaxWidth())
-        }
-        NumberField(if (entry != null) "Weight this workout (lb)" else "Current weight (lb)", weight, { weight = it }, Modifier.fillMaxWidth())
-        Text("Progressive overload", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        if (entry != null) {
-            Text("When you finish, your result applies these amounts once to the plan weight. Future workouts keep their progression settings.")
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            NumberField("Increase by (lb)", increase, { increase = it }, Modifier.weight(1f))
-            NumberField("Decrease by (lb)", decrease, { decrease = it }, Modifier.weight(1f))
+        if (ladder == null) {
+            Text("Target", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            TargetTypePicker(targetType == ExerciseTargetType.TIME, isRange) { timed, range ->
+                targetType = if (timed) ExerciseTargetType.TIME else ExerciseTargetType.REPS
+                isRange = range
+            }
+            TargetSidePicker(targetSide) { targetSide = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NumberField("Sets", sets, { sets = it }, Modifier.weight(1f))
+                if (targetType == ExerciseTargetType.REPS) {
+                    NumberField(if (isRange) "Minimum reps" else "Reps", reps, { reps = it }, Modifier.weight(1f))
+                } else {
+                    NumberField("Seconds per set", seconds, { seconds = it }, Modifier.weight(1f))
+                }
+            }
+            if (isRange) {
+                NumberField("Maximum reps", maxReps, { maxReps = it }, Modifier.fillMaxWidth())
+            }
+            if (entry?.performedMovementLevel == null) {
+                NumberField(if (entry != null) "Weight this workout (lb)" else "Current weight (lb)", weight, { weight = it }, Modifier.fillMaxWidth())
+                Text("Progressive overload", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (entry != null) {
+                    Text("When you finish, your result applies these amounts once to the plan weight. Future workouts keep their progression settings.")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NumberField("Increase by (lb)", increase, { increase = it }, Modifier.weight(1f))
+                    NumberField("Decrease by (lb)", decrease, { decrease = it }, Modifier.weight(1f))
+                }
+            }
         }
         Button(
             onClick = {
@@ -601,6 +623,16 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
             OutlinedButton(onClick = { if (viewModel.archiveExercise(existing.id)) viewModel.navigate(AppScreen.PLANS) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Archive exercise")
             }
+        }
+    }
+    if (editLadder && existing != null) {
+        MovementLadderEditor(existing, state.exercises, onDismiss = { editLadder = false }) {
+            viewModel.setMovementLadder(existing.id, it)
+        }
+    }
+    if (chooseEasier && existing != null && ladder != null) {
+        EasierRungDialog(ladder.rungs, ladder.currentRung, state.exercises, forThisWorkout = false, onDismiss = { chooseEasier = false }) {
+            viewModel.selectEasierMovement(existing.id, it)
         }
     }
 }
@@ -698,6 +730,8 @@ private fun ActiveSessionScreen(state: WorkoutUiState, viewModel: WorkoutViewMod
     var showCancelConfirmation by remember(session.id) { mutableStateOf(false) }
     var showAddExercise by remember(session.id) { mutableStateOf(false) }
     var exerciseToRemove by remember(session.id) { mutableStateOf<SessionExercise?>(null) }
+    var chooseEasierFor by remember(session.id) { mutableStateOf<SessionExercise?>(null) }
+    var movementAdvancements by rememberSaveable(session.id) { mutableStateOf(arrayListOf<String>()) }
 
     FormColumn {
         Text(session.workoutName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -707,8 +741,15 @@ private fun ActiveSessionScreen(state: WorkoutUiState, viewModel: WorkoutViewMod
                 entry = entry,
                 onEdit = { viewModel.navigate(AppScreen.EXERCISE_FORM, sessionExerciseId = entry.id) },
                 onMark = { outcome, note, upperReached ->
-                    viewModel.markExercise(session.id, entry.plannedExerciseId, outcome, note, upperReached)
+                    if (viewModel.markExercise(session.id, entry.plannedExerciseId, outcome, note, upperReached)) {
+                        movementAdvancements = ArrayList(movementAdvancements - entry.id)
+                    }
                 },
+                advanceMovement = entry.id in movementAdvancements,
+                onAdvanceMovement = { advance ->
+                    movementAdvancements = ArrayList(if (advance) movementAdvancements + entry.id else movementAdvancements - entry.id)
+                },
+                onChooseEasier = { chooseEasierFor = entry },
                 onRemove = { exerciseToRemove = entry },
             )
         }
@@ -718,11 +759,24 @@ private fun ActiveSessionScreen(state: WorkoutUiState, viewModel: WorkoutViewMod
             Text("Add exercise")
         }
         OutlinedTextField(sessionNote, { sessionNote = it }, label = { Text("Workout notes") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-        Button(onClick = { viewModel.finishSession(session.id, sessionNote) }, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = {
+            val advance = session.exercises.filter { it.id in movementAdvancements && it.canAdvanceMovement() }.map { it.id }.toSet()
+            viewModel.finishSession(session.id, sessionNote, advance)
+        }, modifier = Modifier.fillMaxWidth()) {
             Text("Finish workout")
         }
         OutlinedButton(onClick = { showCancelConfirmation = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Cancel workout")
+        }
+    }
+
+    chooseEasierFor?.let { entry ->
+        val level = entry.performedMovementLevel
+        val ladder = state.exercises.firstOrNull { it.id == level?.ladderExerciseId }?.movementLadder
+        if (level != null && ladder != null) {
+            EasierRungDialog(ladder.rungs, level.rung, state.exercises, forThisWorkout = true, onDismiss = { chooseEasierFor = null }) {
+                viewModel.selectEasierSessionMovement(session.id, entry.id, it)
+            }
         }
     }
 
@@ -805,6 +859,9 @@ private fun SessionExerciseCard(
     entry: SessionExercise,
     onEdit: () -> Unit,
     onMark: (ExerciseOutcome, String, Boolean?) -> Unit,
+    advanceMovement: Boolean,
+    onAdvanceMovement: (Boolean) -> Unit,
+    onChooseEasier: () -> Unit,
     onRemove: () -> Unit,
 ) {
     var note by rememberSaveable(entry.id) { mutableStateOf(entry.note) }
@@ -835,13 +892,21 @@ private fun SessionExerciseCard(
                     }
                 }
             }
+            val level = entry.performedMovementLevel
+            if (level != null) {
+                Text(level.advancementCriteria(), style = MaterialTheme.typography.bodySmall)
+                if (entry.outcome == null && level.rung > 0) {
+                    TextButton(onClick = onChooseEasier) { Text("Choose an easier rung") }
+                }
+            }
             val bothSides = entry.performedTargetSide == TargetSide.PER_SIDE
             val maxReps = entry.performedMaxRepCount
             val completed = entry.outcome == ExerciseOutcome.COMPLETED
             if (maxReps != null) {
                 val side = if (bothSides) " on each side" else ""
                 Text(
-                    "Complete at least ${entry.performedRepCount} reps in every set$side. Reach $maxReps in every set$side to increase weight.",
+                    "Complete at least ${entry.performedRepCount} reps in every set$side." +
+                        if (level == null) " Reach $maxReps in every set$side to increase weight." else "",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -866,6 +931,12 @@ private fun SessionExerciseCard(
                 }
                 OutcomeButton("Not completed", entry.outcome == ExerciseOutcome.NOT_COMPLETED, MaterialTheme.colorScheme.surfaceVariant) {
                     onMark(ExerciseOutcome.NOT_COMPLETED, note, null)
+                }
+            }
+            if (entry.canAdvanceMovement()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = advanceMovement, onCheckedChange = onAdvanceMovement)
+                    Text("Advance to the next rung when I finish", Modifier.clickable { onAdvanceMovement(!advanceMovement) })
                 }
             }
             OutlinedTextField(note, { note = it }, label = { Text("Exercise notes") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
@@ -910,7 +981,7 @@ internal fun TargetSidePicker(side: TargetSide, onPick: (TargetSide) -> Unit) {
 }
 
 @Composable
-private fun NumberField(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier) {
+internal fun NumberField(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -945,7 +1016,11 @@ private fun <T> List<T>.swap(first: Int, second: Int): List<T> = toMutableList()
 
 private fun Double.prettyLb(): String = if (this % 1.0 == 0.0) toInt().toString() else "%.2f".format(this).trimEnd('0').trimEnd('.')
 
-private fun Exercise.targetSummary(): String {
+private fun Exercise.targetSummary(exercises: Map<String, Exercise> = emptyMap()): String {
+    movementLadder?.let { ladder ->
+        val movement = exercises[ladder.current.exerciseId]?.name?.let { "$it · " }.orEmpty()
+        return "${movement}Rung ${ladder.currentRung + 1} of ${ladder.rungs.size} · ${ladder.current.sets} sets × ${ladder.current.target.description()}"
+    }
     val target = targetDescription(targetType, repCount, maxRepCount, durationSeconds, targetSide)
     return "$setCount sets × $target  ·  ${currentWeightLb.prettyLb()} lb"
 }
@@ -954,5 +1029,6 @@ private fun SessionExercise.targetSummary(): String {
     val target = targetDescription(
         performedTargetType, performedRepCount, performedMaxRepCount, performedDurationSeconds, performedTargetSide,
     )
-    return "$performedSetCount sets × $target  ·  ${performedWeightLb.prettyLb()} lb"
+    val difficulty = performedMovementLevel?.label() ?: "${performedWeightLb.prettyLb()} lb"
+    return "$performedSetCount sets × $target  ·  $difficulty"
 }

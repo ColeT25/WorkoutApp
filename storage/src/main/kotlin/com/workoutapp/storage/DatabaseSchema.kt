@@ -1,7 +1,7 @@
 package com.workoutapp.storage
 
 object DatabaseSchema {
-    const val CURRENT_VERSION = 3
+    const val CURRENT_VERSION = 4
 
     val statements = listOf(
         """
@@ -17,7 +17,8 @@ object DatabaseSchema {
             duration_seconds INTEGER NOT NULL DEFAULT 60,
             archived INTEGER NOT NULL DEFAULT 0,
             max_rep_count INTEGER,
-            target_side TEXT NOT NULL DEFAULT 'BILATERAL'
+            target_side TEXT NOT NULL DEFAULT 'BILATERAL',
+            movement_ladder TEXT
         )
         """.trimIndent(),
         """
@@ -87,6 +88,7 @@ object DatabaseSchema {
             performed_max_rep_count INTEGER,
             performed_target_side TEXT NOT NULL DEFAULT 'BILATERAL',
             upper_rep_target_reached INTEGER,
+            performed_movement_level TEXT,
             FOREIGN KEY (session_id) REFERENCES workout_sessions(id)
         )
         """.trimIndent(),
@@ -114,6 +116,10 @@ object DatabaseSchema {
             add("ALTER TABLE session_exercises ADD COLUMN performed_max_rep_count INTEGER")
             add("ALTER TABLE session_exercises ADD COLUMN performed_target_side TEXT NOT NULL DEFAULT 'BILATERAL'")
             add("ALTER TABLE session_exercises ADD COLUMN upper_rep_target_reached INTEGER")
+        }
+        if (fromVersion < 4 && toVersion >= 4) {
+            add("ALTER TABLE exercises ADD COLUMN movement_ladder TEXT")
+            add("ALTER TABLE session_exercises ADD COLUMN performed_movement_level TEXT")
         }
         if (fromVersion < toVersion) {
             add("CREATE TABLE IF NOT EXISTS workoutapp_schema (version INTEGER NOT NULL)")
@@ -144,6 +150,7 @@ object DatabaseSchemaManager {
         val version = recordedVersion ?: run {
             val columns = sql.query("PRAGMA table_info(exercises)").map { it["name"] }
             when {
+                "movement_ladder" in columns -> 4
                 "max_rep_count" in columns -> 3
                 "target_type" in columns -> 2
                 else -> 1

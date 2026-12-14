@@ -59,6 +59,12 @@ Validation and domain failures are structured too:
 {"ok":false,"code":"incomplete_session","error":"Every exercise must have an outcome before finishing"}
 ```
 
+## Movement ladders
+
+- `set_movement_ladder` takes the owning exercise `id` and a `rungs` array ordered from easiest to hardest. Each rung has an `exerciseId`, `sets`, and a portable program `target`. Send an empty array to use weight progression again.
+- `select_easier_movement` takes the owner `id` and an earlier zero-based `rung` for future sessions. `select_easier_session_movement` takes `sessionId`, `sessionExerciseId`, and an earlier `rung` for that workout. Choose the session rung before recording an outcome.
+- Session entries expose `performedMovementLevel`, `movementAdvancementCriteria`, and `canAdvanceMovement`. When all sets hit the target (the upper target for a range) on all required sides, confirm advancement by including the session entry ID in `finish_session.advanceMovementEntryIds`. The finish call advances one rung and keeps the performed movement in history. The final rung, partial or too-hard outcomes, one-time easier rungs, and modified targets are ineligible.
+
 ## Program import and export
 
 `export_program` returns a portable v1 program in `result`. To import a saved file, put its JSON object in the `program` field of a `preview_program` or `import_program` command and send the command on one line. See the [format and generic sample](program-format.md).

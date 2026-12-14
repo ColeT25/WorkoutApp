@@ -29,6 +29,7 @@ data class ProgramExercise(
     val startingWeightLb: Double,
     val increaseLb: Double,
     val decreaseLb: Double,
+    val movementLadder: ProgramMovementLadder? = null,
 ) {
     internal fun toExercise(id: String) = Exercise(
         id = id,
@@ -46,6 +47,17 @@ data class ProgramExercise(
         durationSeconds = (target as? ProgramTarget.Time)?.seconds ?: DEFAULT_DURATION_SECONDS,
         maxRepCount = (target as? ProgramTarget.RepRange)?.maxReps,
         targetSide = target.side,
+    )
+}
+
+@Serializable
+data class ProgramMovementRung(val exerciseKey: String, val sets: Int, val target: ProgramTarget)
+
+@Serializable
+data class ProgramMovementLadder(val rungs: List<ProgramMovementRung>, val currentRung: Int = 0) {
+    internal fun resolve(exerciseId: (String) -> String): MovementLadder = MovementLadder(
+        rungs.map { MovementRung(exerciseId(it.exerciseKey), it.sets, it.target) },
+        currentRung,
     )
 }
 
@@ -137,7 +149,15 @@ object ProgramJson {
         (objectValue["exercises"] as? JsonArray)?.forEachIndexed { index, item ->
             val exercise = item as? JsonObject ?: return@forEachIndexed
             exercise.rejectQuotedNumbers("exercises[$index]", "sets", "startingWeightLb", "increaseLb", "decreaseLb")
-            (exercise["target"] as? JsonObject)?.rejectQuotedNumbers("exercises[$index].target", "reps", "minReps", "maxReps", "seconds")
+            (exercise["target"] as? JsonObject)?.checkTargetNumbers("exercises[$index].target")
+            val ladder = exercise["movementLadder"] as? JsonObject
+            ladder?.rejectQuotedNumbers("exercises[$index].movementLadder", "currentRung")
+            (ladder?.get("rungs") as? JsonArray)?.forEachIndexed rung@{ position, value ->
+                val rung = value as? JsonObject ?: return@rung
+                val path = "exercises[$index].movementLadder.rungs[$position]"
+                rung.rejectQuotedNumbers(path, "sets")
+                (rung["target"] as? JsonObject)?.checkTargetNumbers("$path.target")
+            }
         }
         json.decodeFromJsonElement(WorkoutProgram.serializer(), objectValue)
     }
@@ -150,6 +170,9 @@ object ProgramJson {
         (element as? JsonObject ?: throw WorkoutException("invalid_program", "Exercise actions must be an object"))
             .mapValues { (_, action) -> json.decodeFromJsonElement(ProgramExerciseAction.serializer(), action) }
     }
+
+    private fun JsonObject.checkTargetNumbers(path: String) =
+        rejectQuotedNumbers(path, "reps", "minReps", "maxReps", "seconds")
 
     private fun JsonObject.rejectQuotedNumbers(path: String, vararg fields: String) {
         val field = fields.firstOrNull { (get(it) as? JsonPrimitive)?.isString == true }
@@ -178,16 +201,28 @@ internal fun requireProgramVersion(version: Int) {
     }
 }
 
-internal fun Exercise.toProgramExercise() = ProgramExercise(
+internal fun Exercise.target(): ProgramTarget = when (targetType) {
+    ExerciseTargetType.REPS -> if (maxRepCount == null) ProgramTarget.Reps(repCount, targetSide)
+    else ProgramTarget.RepRange(repCount, maxRepCount, targetSide)
+    ExerciseTargetType.TIME -> ProgramTarget.Time(durationSeconds, targetSide)
+}
+
+internal fun Exercise.toProgramExercise(keysById: Map<String, String>) = ProgramExercise(
     key = name,
     name = name,
     sets = setCount,
-    target = when (targetType) {
-        ExerciseTargetType.REPS -> if (maxRepCount == null) ProgramTarget.Reps(repCount, targetSide)
-        else ProgramTarget.RepRange(repCount, maxRepCount, targetSide)
-        ExerciseTargetType.TIME -> ProgramTarget.Time(durationSeconds, targetSide)
-    },
+    target = target(),
     startingWeightLb = currentWeightLb,
     increaseLb = increaseLb,
     decreaseLb = decreaseLb,
+    movementLadder = movementLadder?.let { ladder ->
+        ProgramMovementLadder(
+            rungs = ladder.rungs.map { rung ->
+                val key = keysById[rung.exerciseId]
+                    ?: throw WorkoutException("invalid_program", "Exercise \"$name\" uses an unavailable movement.")
+                ProgramMovementRung(key, rung.sets, rung.target)
+            },
+            currentRung = ladder.currentRung,
+        )
+    },
 )

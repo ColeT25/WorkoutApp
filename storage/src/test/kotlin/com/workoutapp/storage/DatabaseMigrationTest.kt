@@ -23,6 +23,10 @@ class DatabaseMigrationTest {
     fun `version two schema without a version marker also migrates`() =
         assertMigration(fromVersion = 2, hasVersionMarker = false)
 
+    @Test
+    fun `version three preserves weighted per-side range and its recorded upper outcome`() =
+        assertMigration(fromVersion = 3)
+
     private fun assertMigration(fromVersion: Int, hasVersionMarker: Boolean = true) {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
             val sql = TestSqlExecutor(connection)
@@ -100,9 +104,17 @@ class DatabaseMigrationTest {
                 """.trimIndent())
                 if (!hasVersionMarker) sql.execute("DROP TABLE workoutapp_schema")
             }
+            if (fromVersion == 3) {
+                DatabaseSchema.migrationStatements(1, 3).forEach(sql::execute)
+                sql.execute("UPDATE exercises SET max_rep_count = 8, target_side = 'PER_SIDE'")
+                sql.execute("""
+                    UPDATE session_exercises SET planned_max_rep_count = 8, performed_max_rep_count = 8,
+                        planned_target_side = 'PER_SIDE', performed_target_side = 'PER_SIDE', upper_rep_target_reached = 1
+                """.trimIndent())
+            }
             val repository = SqlWorkoutRepository(sql)
             DatabaseSchemaManager.ensureLatest(sql)
-            assertEquals("3", sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
+            assertEquals("4", sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
             val exercise = repository.getExercise("exercise-1")!!
             val sessionExercise = repository.querySessionExercise("session-exercise-1")
 
@@ -112,19 +124,23 @@ class DatabaseMigrationTest {
             assertEquals(type, exercise.targetType)
             assertEquals(if (fromVersion == 2) 40 else 60, exercise.durationSeconds)
             assertEquals(5, exercise.repCount)
-            assertEquals(TargetSide.BILATERAL, exercise.targetSide)
-            assertNull(exercise.maxRepCount)
+            val expectedSide = if (fromVersion == 3) TargetSide.PER_SIDE else TargetSide.BILATERAL
+            val expectedMaximum = if (fromVersion == 3) 8 else null
+            assertEquals(expectedSide, exercise.targetSide)
+            assertEquals(expectedMaximum, exercise.maxRepCount)
+            assertNull(exercise.movementLadder)
             assertEquals("Strong session", sessionExercise.note)
             assertEquals(type, sessionExercise.plannedTargetType)
             assertEquals(type, sessionExercise.performedTargetType)
             assertEquals(if (fromVersion == 2) 35 else 60, sessionExercise.performedDurationSeconds)
             assertEquals(5, sessionExercise.performedRepCount)
             assertFalse(sessionExercise.isAdHoc)
-            assertEquals(TargetSide.BILATERAL, sessionExercise.plannedTargetSide)
-            assertEquals(TargetSide.BILATERAL, sessionExercise.performedTargetSide)
-            assertNull(sessionExercise.plannedMaxRepCount)
-            assertNull(sessionExercise.performedMaxRepCount)
-            assertNull(sessionExercise.upperRepTargetReached)
+            assertEquals(expectedSide, sessionExercise.plannedTargetSide)
+            assertEquals(expectedSide, sessionExercise.performedTargetSide)
+            assertEquals(expectedMaximum, sessionExercise.plannedMaxRepCount)
+            assertEquals(expectedMaximum, sessionExercise.performedMaxRepCount)
+            assertEquals(if (fromVersion == 3) true else null, sessionExercise.upperRepTargetReached)
+            assertNull(sessionExercise.performedMovementLevel)
         }
     }
 
