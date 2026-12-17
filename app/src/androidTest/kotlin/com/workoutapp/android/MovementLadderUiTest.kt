@@ -2,7 +2,7 @@ package com.workoutapp.android
 
 import android.app.UiAutomation
 import android.graphics.Rect
-import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -28,7 +28,7 @@ class MovementLadderUiTest {
 
     @Test
     fun completesAdvancesRegressesAndShowsFrozenHistory() {
-        check(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone")) {
+        check(isEmulatorProperty("ro.boot.qemu") || isEmulatorProperty("ro.kernel.qemu")) {
             "Run the test on an isolated Android emulator."
         }
         val ownerId = AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
@@ -103,6 +103,10 @@ class MovementLadderUiTest {
             assertEquals(5, app.history().size)
         }
     }
+
+    private fun isEmulatorProperty(property: String): Boolean =
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("getprop $property"))
+            .bufferedReader().use { it.readText().trim() == "1" }
 
     private fun startWorkout() {
         if (isVisible("Resume workout")) error("A test workout is still active")
