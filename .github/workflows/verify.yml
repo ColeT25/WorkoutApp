@@ -79,11 +79,15 @@ jobs:
           test -c /dev/kvm
           sudo chown "$(id -u)" /dev/kvm
           sudo chmod u+rw /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/workoutapp-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf "ANDROID_AVD_HOME=%s\n" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;default;x86_64'
           "$sdk/sdkmanager" --install emulator "$image"
           "$ANDROID_HOME/emulator/emulator" -accel-check
           printf 'no\n' | "$sdk/avdmanager" create avd --name workoutapp-ci --package "$image" --device pixel_7
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx workoutapp-ci
 
       - name: Run Android instrumentation
         shell: bash
@@ -101,11 +105,15 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd workoutapp-ci -port 5554 -accel on \
             -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
             > "$diagnostics/emulator.log" 2>&1 &
-          timeout 180s adb wait-for-device
-          timeout 180s bash -c '
-            until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do
-              sleep 2
-            done'
+          emulator_pid=$!
+          boot_deadline=$((SECONDS + 180))
+          until [ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if ! kill -0 "$emulator_pid" || (( SECONDS >= boot_deadline )); then
+              tail -80 "$diagnostics/emulator.log"
+              exit 1
+            fi
+            sleep 2
+          done
           test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
