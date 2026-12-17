@@ -172,10 +172,27 @@ class MovementLadderUiTest {
             findText(text)?.let { return it }
             SystemClock.sleep(100)
         } while (SystemClock.uptimeMillis() < deadline)
-        error("Could not find visible text: $text")
+        val visibleLabels = visibleNodes()
+            .flatMap { sequenceOf(it.text, it.contentDescription) }
+            .filterNotNull().distinct().take(30).joinToString()
+        error("Could not find visible text: $text. Visible labels: $visibleLabels")
     }
 
-    private fun findText(text: String): AccessibilityNodeInfo? = automation.rootInActiveWindow
-        ?.findAccessibilityNodeInfosByText(text)
-        ?.firstOrNull { it.isVisibleToUser && (it.text?.toString().equals(text, ignoreCase = true) || it.contentDescription?.toString().equals(text, ignoreCase = true)) }
+    private fun findText(text: String): AccessibilityNodeInfo? = visibleNodes().firstOrNull { node ->
+        node.text?.toString().equals(text, ignoreCase = true) ||
+            node.contentDescription?.toString().equals(text, ignoreCase = true)
+    }
+
+    private fun visibleNodes(): Sequence<AccessibilityNodeInfo> = sequence {
+        val root = automation.rootInActiveWindow ?: return@sequence
+        val pending = ArrayDeque<AccessibilityNodeInfo>()
+        pending.addLast(root)
+        while (pending.isNotEmpty()) {
+            val node = pending.removeLast()
+            if (node.isVisibleToUser) yield(node)
+            for (index in node.childCount - 1 downTo 0) {
+                node.getChild(index)?.let(pending::addLast)
+            }
+        }
+    }
 }
