@@ -4,6 +4,8 @@ import java.time.DayOfWeek
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private class TestIds : IdGenerator {
@@ -478,4 +480,135 @@ class WorkoutApplicationTest {
         app.archiveWorkout(workout.id)
         assertTrue(app.archiveExercise(exercise.id).archived)
     }
+    @Test
+    fun `movement advancement requires confirmation and a complete unchanged target`() {
+        val (owner, workout, easy, hard) = movementFixture()
+        fun rung() = repository.exercises.getValue(owner.id).movementLadder!!.currentRung
+        for ((outcome, upper) in listOf(
+            ExerciseOutcome.NOT_COMPLETED to null,
+            ExerciseOutcome.TOO_HARD to null,
+            ExerciseOutcome.COMPLETED to false,
+        )) {
+            val session = app.startSession(workout.id)
+            val entry = session.exercises.single()
+            val marked = app.recordExerciseOutcome(session.id, owner.id, outcome, upperRepTargetReached = upper)
+            assertFalse(marked.exercises.single().canAdvanceMovement())
+            assertEquals("movement_not_ready", assertFailsWith<WorkoutException> {
+                app.finishSession(session.id, advanceMovementEntryIds = setOf(entry.id))
+            }.code)
+            assertEquals(SessionStatus.ACTIVE, app.getSession(session.id)?.status)
+            app.finishSession(session.id)
+            assertEquals(0, rung())
+        }
+
+        val edited = app.startSession(workout.id)
+        val original = edited.exercises.single()
+        app.updateSessionExercise(edited.id, original.id, original.performedExercise().copy(setCount = 1))
+        val markedEdit = app.recordExerciseOutcome(edited.id, owner.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = true)
+        assertFalse(markedEdit.exercises.single().canAdvanceMovement())
+        app.finishSession(edited.id)
+        assertEquals(0, rung())
+
+        val unconfirmed = app.startSession(workout.id)
+        app.recordExerciseOutcome(unconfirmed.id, owner.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = true)
+        app.finishSession(unconfirmed.id)
+        assertEquals(0, rung())
+
+        val session = app.startSession(workout.id)
+        val marked = app.recordExerciseOutcome(session.id, owner.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = true)
+        val entry = marked.exercises.single()
+        assertTrue(entry.canAdvanceMovement())
+        val finished = app.finishSession(session.id, advanceMovementEntryIds = setOf(entry.id))
+        assertEquals(finished, app.finishSession(session.id, advanceMovementEntryIds = setOf(entry.id)))
+        assertEquals(1, rung())
+        assertEquals(5.0, repository.exercises.getValue(easy.id).currentWeightLb)
+        assertEquals(10.0, repository.exercises.getValue(owner.id).currentWeightLb)
+
+        val final = app.startSession(workout.id)
+        val finalEntry = final.exercises.single()
+        assertEquals(hard.id, finalEntry.performedExerciseId)
+        assertEquals(35, finalEntry.performedDurationSeconds)
+        assertTrue(finalEntry.performedMovementLevel!!.isFinal)
+        val finalMarked = app.recordExerciseOutcome(final.id, owner.id, ExerciseOutcome.COMPLETED)
+        assertFalse(finalMarked.exercises.single().canAdvanceMovement())
+        app.finishSession(final.id)
+        assertEquals(1, rung())
+
+        app.updateExercise(easy.id, "Renamed movement", 10, 10, 5.0, 2.0, 2.0)
+        val history = app.history().single { it.id == session.id }.exercises.single()
+        assertEquals("Incline push-up", history.performedExerciseName)
+        assertEquals(2, history.performedSetCount)
+        assertEquals(10, history.performedMaxRepCount)
+        assertEquals(TargetSide.PER_SIDE, history.performedTargetSide)
+        assertEquals(0, history.performedMovementLevel?.rung)
+    }
+
+    @Test
+    fun `easier session rung preserves plan until permanent regression is selected`() {
+        val (owner, workout, easy, hard) = movementFixture()
+        val first = app.startSession(workout.id)
+        app.recordExerciseOutcome(first.id, owner.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = true)
+        app.finishSession(first.id, advanceMovementEntryIds = setOf(first.exercises.single().id))
+
+        val second = app.startSession(workout.id)
+        val easier = app.selectEasierSessionMovement(second.id, second.exercises.single().id, 0).exercises.single()
+        assertEquals(easy.id, easier.performedExerciseId)
+        assertEquals(8, easier.performedRepCount)
+        assertEquals(35, easier.plannedDurationSeconds)
+        assertFalse(easier.performedMovementLevel!!.isCurrentRung)
+        val marked = app.recordExerciseOutcome(second.id, owner.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = true)
+        assertFalse(marked.exercises.single().canAdvanceMovement())
+        assertFailsWith<WorkoutException> { app.selectEasierMovement(owner.id, 0) }
+        app.finishSession(second.id)
+        assertEquals(hard.id, repository.exercises.getValue(owner.id).movementLadder?.current?.exerciseId)
+        assertEquals(easy.id, app.selectEasierMovement(owner.id, 0).movementLadder?.current?.exerciseId)
+        assertEquals(null, app.setMovementLadder(owner.id, emptyList()).movementLadder)
+        assertEquals(easier.performedMovementLevel, app.getSession(second.id)?.exercises?.single()?.performedMovementLevel)
+    }
+
+    @Test
+    fun `ladder import reconciles links and refuses skipped collapsed and changed mappings`() {
+        val (owner, _, easy, hard) = movementFixture()
+        val exported = app.programs.exportProgram()
+        assertEquals(exported, ProgramJson.decode(ProgramJson.encode(exported)))
+        val ownerPlan = exported.exercises.single { it.name == owner.name }
+        val easyKey = easy.name
+        val hardKey = hard.name
+        val withoutWorkouts = exported.copy(workouts = emptyList())
+        assertTrue(app.programs.preview(withoutWorkouts).problems.isEmpty())
+        val skip = mapOf(easyKey to ProgramExerciseAction.Skip)
+        assertEquals("program_reference", app.programs.preview(withoutWorkouts, skip).problems.single().code)
+        val collapse = mapOf(hardKey to ProgramExerciseAction.Reuse(easy.id))
+        assertEquals("invalid_ladder", app.programs.preview(withoutWorkouts, collapse).problems.single().code)
+        val changed = ownerPlan.copy(movementLadder = ownerPlan.movementLadder!!.copy(currentRung = 1))
+        val mismatched = withoutWorkouts.copy(exercises = withoutWorkouts.exercises.map { if (it.key == changed.key) changed else it })
+        assertEquals("program_mapping", app.programs.preview(mismatched).problems.single().code)
+        assertEquals(0, repository.exercises.getValue(owner.id).movementLadder?.currentRung)
+        assertFailsWith<WorkoutException> { app.archiveExercise(easy.id) }
+        assertFailsWith<WorkoutException> { app.setMovementLadder(easy.id, listOf(MovementRung(owner.id, 2, ProgramTarget.Reps(5)), MovementRung(hard.id, 2, ProgramTarget.Reps(5)))) }
+
+        val freshRepo = InMemoryWorkoutRepository()
+        val fresh = WorkoutApplication(freshRepo, TestClock(), UuidIdGenerator())
+        fresh.programs.importProgram(exported)
+        assertEquals(exported, fresh.programs.exportProgram())
+        val imported = fresh.startSession(fresh.listWorkouts().single().id).exercises.single()
+        assertEquals(easy.name, imported.performedExerciseName)
+        assertTrue(imported.performedExerciseId != easy.id)
+    }
+
+    private data class MovementFixture(val owner: Exercise, val workout: Workout, val easy: Exercise, val hard: Exercise)
+
+    private fun movementFixture(): MovementFixture {
+        val owner = app.createExercise("Push-up progression", 3, 8, 10.0, 5.0, 5.0)
+        val easy = app.createExercise("Incline push-up", 3, 8, 5.0, 2.0, 2.0)
+        val hard = app.createExercise("Push-up hold", 3, 8, 0.0, 0.0, 0.0)
+        app.setMovementLadder(owner.id, listOf(
+            MovementRung(easy.id, 2, ProgramTarget.RepRange(8, 10, TargetSide.PER_SIDE)),
+            MovementRung(hard.id, 3, ProgramTarget.Time(35)),
+        ))
+        val workout = app.createWorkout("Generic workout")
+        app.addExerciseToWorkout(workout.id, owner.id)
+        return MovementFixture(owner, workout, easy, hard)
+    }
+
 }

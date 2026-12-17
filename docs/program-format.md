@@ -12,6 +12,7 @@ A program is a UTF-8 JSON document with `version` set to the integer `1`, an `ex
 | `target` | Object specifying the target for each set. See the supported shapes below. |
 | `startingWeightLb` | Finite nonnegative number in pounds. |
 | `increaseLb`, `decreaseLb` | Finite nonnegative progression amounts in pounds. |
+| `movementLadder` | Optional movement progression. Omit for weight progression. |
 
 The `target.type` field selects one of these shapes.
 
@@ -24,6 +25,22 @@ The `target.type` field selects one of these shapes.
 Rep counts and seconds must be positive integers. A range requires both bounds, with `maxReps` greater than `minReps`. Every shape accepts optional `side` with the value `"BILATERAL"` or `"PER_SIDE"`. Omitting `side` uses the original bilateral behavior. A per-side target applies to each side within the same set. For example, three sets of 8–12 reps per side are recorded as three sets, each with 8–12 reps on each side.
 
 Existing v1 files with fixed reps or times can still be imported. App versions that predate this extension can read exports that use the original fixed bilateral target shapes. When switching modes after import, the other mode starts at one rep or 60 seconds.
+
+### Movement ladders
+
+`movementLadder.rungs` is an array of at least two distinct movements ordered from easiest to hardest. Each rung contains an `exerciseKey` from the same program, positive `sets`, and a `target` using any of the shapes above. Linked definitions can be used on their own or shared by ladders. A ladder cannot link to itself or to another ladder. `currentRung` is a zero-based index and defaults to zero. Exports carry the current rung.
+
+```json
+"movementLadder": {
+  "rungs": [
+    {"exerciseKey":"incline", "sets":2, "target":{"type":"rep_range","minReps":6,"maxReps":10}},
+    {"exerciseKey":"floor-hold", "sets":3, "target":{"type":"time","seconds":20}}
+  ],
+  "currentRung": 0
+}
+```
+
+The exercise's base targets and weight settings are used with weight progression. A session using a ladder takes its movement and target from the current rung. Import resolves every rung through the exercise mappings and blocks skipped, missing, incompatible, or duplicate links. Reusing a ladder requires its ordered mapped movements, targets, and current rung to agree with the incoming definition. Rename the incoming exercise to import a separate ladder.
 
 ## Workouts
 

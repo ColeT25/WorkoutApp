@@ -23,7 +23,7 @@ class ProgramTransfer internal constructor(
                 days = workout.scheduledDays.sorted().map { it.name },
             )
         }
-        WorkoutProgram(PROGRAM_VERSION, exercises.map { it.toProgramExercise() }, workouts)
+        WorkoutProgram(PROGRAM_VERSION, exercises.map { it.toProgramExercise(keysById) }, workouts)
     }
 
     fun preview(
@@ -47,12 +47,13 @@ class ProgramTransfer internal constructor(
             throw WorkoutException("program_schedule_overlap", "Multiple workouts would be scheduled on $days")
         }
 
-        val exerciseIds = buildMap {
-            program.exercises.zip(preview.exercises).forEach { (exercise, resolution) ->
-                if (!resolution.skipped) {
-                    val local = resolution.reusedExercise ?: exercise.toExercise(ids.nextId()).also(repository::insertExercise)
-                    put(exercise.key, local.id)
-                }
+        val exerciseIds = preview.exercises.filterNot { it.skipped }.associate {
+            it.key to (it.reusedExercise?.id ?: ids.nextId())
+        }
+        program.exercises.zip(preview.exercises).forEach { (exercise, resolution) ->
+            if (!resolution.skipped && resolution.reusedExercise == null) {
+                val ladder = exercise.movementLadder?.resolve(exerciseIds::getValue)
+                repository.insertExercise(exercise.toExercise(exerciseIds.getValue(exercise.key)).copy(movementLadder = ladder))
             }
         }
         program.workouts.forEach { workout ->
@@ -127,10 +128,39 @@ class ProgramTransfer internal constructor(
             )
         }
 
+        val exerciseByKey = exercises.associateBy { it.key }
+        val incomingByKey = program.exercises.associateBy { it.key }
+        program.exercises.zip(exercises).filterNot { it.second.skipped }.forEach { (exercise, resolution) ->
+            try {
+                val incomingLadder = exercise.movementLadder?.resolve { key ->
+                    val linked = exerciseByKey[key]
+                    if (key == exercise.key || linked == null || linked.skipped ||
+                        incomingByKey.getValue(key).movementLadder != null || linked.reusedExercise?.movementLadder != null
+                    ) {
+                        throw WorkoutException("program_reference", "Use active movements without ladders for rung \"$key\".")
+                    }
+                    linked.reusedExercise?.let { "local:${it.id}" } ?: "incoming:$key"
+                }
+                incomingLadder?.validate()
+                resolution.reusedExercise?.let { local ->
+                    val localLadder = local.movementLadder?.let { ladder ->
+                        ladder.copy(rungs = ladder.rungs.map { it.copy(exerciseId = "local:${it.exerciseId}") })
+                    }
+                    if (incomingLadder != localLadder) {
+                        throw WorkoutException(
+                            "program_mapping",
+                            "The local progression differs. Map to an exercise with the same ladder and current rung, or rename the incoming exercise.",
+                        )
+                    }
+                }
+            } catch (error: WorkoutException) {
+                problems += ProgramImportProblem(error.code, "Exercise \"${exercise.name}\": ${error.message}")
+            }
+        }
+
         val existingWorkouts = repository.listWorkouts(includeArchived = true)
         val workoutNames = TreeSet(String.CASE_INSENSITIVE_ORDER)
         existingWorkouts.mapTo(workoutNames) { it.name }
-        val exerciseByKey = exercises.associateBy { it.key }
         val incomingByDay = mutableMapOf<DayOfWeek, MutableList<String>>()
         program.workouts.forEach { workout ->
             val name = workout.name.trim()
@@ -174,16 +204,20 @@ class ProgramTransfer internal constructor(
 }
 
 fun ProgramExercise.differencesFrom(exercise: Exercise): List<ProgramFieldDifference> {
-    val local = exercise.toProgramExercise()
     return buildList {
         fun compare(field: String, incoming: Any, existing: Any) {
             if (incoming != existing) add(ProgramFieldDifference(field, incoming.toString(), existing.toString()))
         }
-        compare("Name", name.trim(), local.name)
-        compare("Sets", sets, local.sets)
-        compare("Target", target.description(), local.target.description())
-        compare("Weight (lb)", startingWeightLb, local.startingWeightLb)
-        compare("Increase (lb)", increaseLb, local.increaseLb)
-        compare("Decrease (lb)", decreaseLb, local.decreaseLb)
+        compare("Name", name.trim(), exercise.name)
+        compare("Sets", sets, exercise.setCount)
+        compare("Target", target.description(), exercise.target().description())
+        compare("Weight (lb)", startingWeightLb, exercise.currentWeightLb)
+        compare("Increase (lb)", increaseLb, exercise.increaseLb)
+        compare("Decrease (lb)", decreaseLb, exercise.decreaseLb)
+        compare(
+            "Progression",
+            if (movementLadder == null) "Weight" else "Movement ladder",
+            if (exercise.movementLadder == null) "Weight" else "Movement ladder",
+        )
     }
 }

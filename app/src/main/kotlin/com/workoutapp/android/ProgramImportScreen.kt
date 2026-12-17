@@ -104,6 +104,7 @@ internal fun ProgramImportScreen(
                 val resolution = exercisePreviews.getValue(exercise.key)
                 ImportExerciseCard(
                     exercise = exercise,
+                    exerciseNames = exerciseNames,
                     resolution = resolution,
                     canMap = localExercises.isNotEmpty(),
                     onEdit = { editingExercise = exercise.key },
@@ -177,6 +178,7 @@ internal fun ProgramImportScreen(
 @Composable
 private fun ImportExerciseCard(
     exercise: ProgramExercise,
+    exerciseNames: Map<String, String>,
     resolution: ProgramExercisePreview,
     canMap: Boolean,
     onEdit: () -> Unit,
@@ -186,8 +188,18 @@ private fun ImportExerciseCard(
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(exercise.name.ifBlank { "Unnamed exercise" }, style = MaterialTheme.typography.titleMedium)
-            Text("${exercise.sets} sets × ${exercise.target.description()} · ${exercise.startingWeightLb} lb")
-            Text("+${exercise.increaseLb} lb / −${exercise.decreaseLb} lb")
+            val ladder = exercise.movementLadder
+            if (ladder == null) {
+                Text("${exercise.sets} sets × ${exercise.target.description()} · ${exercise.startingWeightLb} lb")
+                Text("+${exercise.increaseLb} lb / −${exercise.decreaseLb} lb")
+            } else {
+                Text("Movement ladder")
+                ladder.rungs.forEachIndexed { index, rung ->
+                    val movement = exerciseNames[rung.exerciseKey] ?: rung.exerciseKey
+                    val current = if (index == ladder.currentRung) " · Current rung" else ""
+                    Text("${index + 1}. $movement · ${rung.sets} sets × ${rung.target.description()}$current")
+                }
+            }
             val match = resolution.nameMatch
             val reused = resolution.reusedExercise
             when {

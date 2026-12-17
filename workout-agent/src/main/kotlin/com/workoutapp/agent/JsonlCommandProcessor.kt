@@ -3,12 +3,14 @@ package com.workoutapp.agent
 import com.workoutapp.core.DEFAULT_DURATION_SECONDS
 import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.MovementRung
 import com.workoutapp.core.ProgramImportPreview
 import com.workoutapp.core.ProgramJson
 import com.workoutapp.core.TargetSide
 import com.workoutapp.core.WorkoutApplication
 import com.workoutapp.core.WorkoutException
 import java.time.DayOfWeek
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -29,6 +31,8 @@ import kotlinx.serialization.json.putJsonObject
 class JsonlCommandProcessor(
     private val application: WorkoutApplication,
 ) {
+    private val movementJson = Json { encodeDefaults = true }
+
     fun execute(command: JsonObject): JsonObject {
         val operation = command.requiredString("op")
         val result = when (operation) {
@@ -56,6 +60,19 @@ class JsonlCommandProcessor(
                 durationSeconds = command.durationSeconds(),
                 maxRepCount = command.optionalInt("maxReps"),
                 targetSide = command.targetSide(),
+            ).toJson()
+            "set_movement_ladder" -> application.setMovementLadder(
+                id = command.requiredString("id"),
+                rungs = command.requiredArray("rungs").map { movementJson.decodeFromJsonElement(MovementRung.serializer(), it) },
+            ).toJson()
+            "select_easier_movement" -> application.selectEasierMovement(
+                id = command.requiredString("id"),
+                rung = command.requiredInt("rung"),
+            ).toJson()
+            "select_easier_session_movement" -> application.selectEasierSessionMovement(
+                sessionId = command.requiredString("sessionId"),
+                sessionExerciseId = command.requiredString("sessionExerciseId"),
+                rung = command.requiredInt("rung"),
             ).toJson()
             "archive_exercise" -> application.archiveExercise(command.requiredString("id")).toJson()
             "list_exercises" -> buildJsonArray { application.listExercises(command.boolean("includeArchived")).forEach { add(it.toJson()) } }
@@ -100,6 +117,8 @@ class JsonlCommandProcessor(
             "finish_session" -> application.finishSession(
                 sessionId = command.requiredString("sessionId"),
                 note = command.optionalString("note"),
+                advanceMovementEntryIds = command.optionalArray("advanceMovementEntryIds")
+                    ?.map { it.jsonPrimitive.content }?.toSet().orEmpty(),
             ).toJson()
             "cancel_session" -> application.cancelSession(command.requiredString("sessionId")).toJson()
             "export_program" -> ProgramJson.toJson(application.programs.exportProgram())
@@ -187,6 +206,7 @@ class JsonlCommandProcessor(
         put("increaseLb", increaseLb)
         put("decreaseLb", decreaseLb)
         put("archived", archived)
+        movementLadder?.let { put("movementLadder", movementJson.encodeToJsonElement(com.workoutapp.core.MovementLadder.serializer(), it)) }
     }
 
     private fun com.workoutapp.core.Workout.toJson() = buildJsonObject {
@@ -233,6 +253,11 @@ class JsonlCommandProcessor(
                 entry.upperRepTargetReached?.let { put("upperRepTargetReached", it) }
                 put("note", entry.note)
                 put("isAdHoc", entry.isAdHoc)
+                entry.performedMovementLevel?.let { level ->
+                    put("performedMovementLevel", movementJson.encodeToJsonElement(com.workoutapp.core.MovementLevel.serializer(), level))
+                    put("movementAdvancementCriteria", level.advancementCriteria())
+                    put("canAdvanceMovement", status == com.workoutapp.core.SessionStatus.ACTIVE && entry.canAdvanceMovement())
+                }
             })
         } }
     }
