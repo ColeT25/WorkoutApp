@@ -92,8 +92,8 @@ class MovementLadderUiTest {
             tap("Import program")
             tap("workout-program.json")
             awaitText("Review program")
-            reveal("2. Static hold · 3 sets × 25 sec · Current rung")
             reveal("1. Assisted movement · 2 sets × 6–8 reps")
+            reveal("2. Static hold · 3 sets × 25 sec · Current rung")
             tap("Cancel")
             awaitText("Plans")
         }
@@ -111,21 +111,30 @@ class MovementLadderUiTest {
     private fun startWorkout() {
         if (isVisible("Resume workout")) error("A test workout is still active")
         tap("Start workout")
+        awaitText("Customize Generic ladder workout")
         tap("Start workout")
     }
 
     private fun finishWorkout() {
-        swipeUp()
+        reveal("Finish workout")
         tap("Finish workout")
         awaitText("Today")
     }
 
     private fun tap(text: String) {
         val node = awaitText(text)
-        val bounds = Rect().also(node::getBoundsInScreen)
-        val now = SystemClock.uptimeMillis()
-        sendTouch(now, MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.exactCenterY())
-        sendTouch(now, MotionEvent.ACTION_UP, bounds.exactCenterX(), bounds.exactCenterY())
+        val clickAction = AccessibilityNodeInfo.ACTION_CLICK
+        val clickable = generateSequence(node) { it.parent }.firstOrNull { candidate ->
+            candidate.isEnabled && candidate.actionList.any { it.id == clickAction }
+        }
+        if (clickable != null) {
+            assertTrue("Could not activate $text", clickable.performAction(clickAction))
+        } else {
+            val bounds = Rect().also(node::getBoundsInScreen)
+            val now = SystemClock.uptimeMillis()
+            sendTouch(now, MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.exactCenterY())
+            sendTouch(now, MotionEvent.ACTION_UP, bounds.exactCenterX(), bounds.exactCenterY())
+        }
         instrumentation.waitForIdleSync()
     }
 
