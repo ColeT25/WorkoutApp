@@ -50,7 +50,30 @@ class MovementLadderUiTest {
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             startWorkout()
+            tap("Upper target reached")
+            reveal("Advance to the next rung when I finish")
+            tap("Advance to the next rung when I finish")
+            tap("Keep next target unchanged")
+            assertKeepNextTargetUnchanged(expected = true)
+            awaitHidden("Advance to the next rung when I finish")
+            tap("Keep next target unchanged")
+            assertKeepNextTargetUnchanged(expected = false)
+            reveal("Advance to the next rung when I finish")
+            tap("Keep next target unchanged")
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Resume workout")
+            awaitText("Active workout")
+            awaitText("1 of 1 exercises marked")
+            reveal("Keep next target unchanged")
+            assertKeepNextTargetUnchanged(expected = true)
+            awaitHidden("Advance to the next rung when I finish")
+            finishWorkout()
+
+            startWorkout()
             awaitText("To advance, complete 2 sets of 8 reps.")
+            reveal("Keep next target unchanged")
+            assertKeepNextTargetUnchanged(expected = false)
             tap("Within range")
             assertFalse(isVisible("Advance to the next rung when I finish"))
             finishWorkout()
@@ -100,19 +123,84 @@ class MovementLadderUiTest {
         AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
             val app = WorkoutApplication(SqlWorkoutRepository(sql))
             assertEquals(1, app.listExercises().single { it.id == ownerId }.movementLadder?.currentRung)
-            assertEquals(5, app.history().size)
+            assertEquals(6, app.history().size)
+            val held = app.history().single { it.exercises.single().keepNextTargetUnchanged }.exercises.single()
+            assertEquals(0, held.performedMovementLevel?.rung)
+            assertEquals(true, held.upperRepTargetReached)
         }
+        verifyWeightedWorkout()
+    }
+
+    private fun verifyWeightedWorkout() {
+        AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val app = WorkoutApplication(SqlWorkoutRepository(sql))
+            val ladderWorkout = app.listWorkouts().single()
+            app.assignWorkoutToDays(ladderWorkout.id, emptySet())
+            val press = app.createExercise("Weighted press", 2, 8, 30.0, 5.0, 2.5)
+            val workout = app.createWorkout("Generic weighted workout")
+            app.addExerciseToWorkout(workout.id, press.id)
+            app.assignWorkoutToDays(workout.id, setOf(LocalDate.now().dayOfWeek))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            startWorkout("Generic weighted workout")
+            tap("Completed")
+            tap("Keep next target unchanged")
+            reveal("Cancel workout")
+            tap("Cancel workout")
+            awaitText("Cancel workout?")
+            tap("Cancel workout")
+            awaitText("Today")
+
+            startWorkout("Generic weighted workout")
+            awaitText("2 sets × 8 reps  ·  30 lb")
+            assertKeepNextTargetUnchanged(expected = false)
+            tap("Too hard")
+            tap("Keep next target unchanged")
+            finishWorkout()
+
+            startWorkout("Generic weighted workout")
+            awaitText("2 sets × 8 reps  ·  30 lb")
+            assertKeepNextTargetUnchanged(expected = false)
+            tap("Completed")
+            finishWorkout()
+
+            startWorkout("Generic weighted workout")
+            awaitText("2 sets × 8 reps  ·  35 lb")
+        }
+        AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val app = WorkoutApplication(SqlWorkoutRepository(sql))
+            app.cancelSession(checkNotNull(app.activeSession()).id)
+            assertEquals(2, app.history().count { it.workoutName == "Generic weighted workout" })
+        }
+    }
+
+    private fun assertKeepNextTargetUnchanged(expected: Boolean) {
+        awaitText("Keep next target unchanged")
+        AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val app = WorkoutApplication(SqlWorkoutRepository(sql))
+            val entry = checkNotNull(app.activeSession()).exercises.single()
+            assertEquals("Saved checkbox selection for ${entry.performedExerciseName}", expected, entry.keepNextTargetUnchanged)
+        }
+    }
+
+    private fun awaitHidden(text: String) {
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (isVisible(text) && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(100)
+        }
+        assertFalse("Still visible: $text", isVisible(text))
     }
 
     private fun isEmulatorProperty(property: String): Boolean =
         ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("getprop $property"))
             .bufferedReader().use { it.readText().trim() == "1" }
 
-    private fun startWorkout() {
+    private fun startWorkout(workoutName: String = "Generic ladder workout") {
         if (isVisible("Resume workout")) error("A test workout is still active")
         tap("Start workout")
-        awaitText("Customize Generic ladder workout")
+        awaitText("Customize $workoutName")
         tap("Start workout")
+        awaitText("Active workout")
     }
 
     private fun finishWorkout() {

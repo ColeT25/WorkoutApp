@@ -93,6 +93,7 @@ data class SessionExercise(
     val performedTargetSide: TargetSide = TargetSide.BILATERAL,
     val upperRepTargetReached: Boolean? = null,
     val performedMovementLevel: MovementLevel? = null,
+    val keepNextTargetUnchanged: Boolean = false,
 ) {
     fun canAdvanceMovement(): Boolean {
         val level = performedMovementLevel ?: return false

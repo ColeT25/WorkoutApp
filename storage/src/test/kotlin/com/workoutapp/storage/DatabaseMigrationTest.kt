@@ -2,6 +2,7 @@ package com.workoutapp.storage
 
 import com.workoutapp.core.ExerciseTargetType
 import com.workoutapp.core.TargetSide
+import com.workoutapp.core.WorkoutApplication
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.PreparedStatement
@@ -9,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class DatabaseMigrationTest {
     @Test
@@ -26,6 +28,14 @@ class DatabaseMigrationTest {
     @Test
     fun `version three preserves weighted per-side range and its recorded upper outcome`() =
         assertMigration(fromVersion = 3)
+
+    @Test
+    fun `version four active exercise defaults to progression and resumes with the saved choice`() =
+        assertMigration(fromVersion = 4)
+
+    @Test
+    fun `version four without a version marker migrates the session flag`() =
+        assertMigration(fromVersion = 4, hasVersionMarker = false)
 
     private fun assertMigration(fromVersion: Int, hasVersionMarker: Boolean = true) {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
@@ -102,19 +112,23 @@ class DatabaseMigrationTest {
                     UPDATE session_exercises SET planned_target_type = 'TIME', planned_duration_seconds = 35,
                         performed_target_type = 'TIME', performed_duration_seconds = 35
                 """.trimIndent())
-                if (!hasVersionMarker) sql.execute("DROP TABLE workoutapp_schema")
             }
-            if (fromVersion == 3) {
-                DatabaseSchema.migrationStatements(1, 3).forEach(sql::execute)
+            if (fromVersion >= 3) {
+                DatabaseSchema.migrationStatements(1, fromVersion).forEach(sql::execute)
                 sql.execute("UPDATE exercises SET max_rep_count = 8, target_side = 'PER_SIDE'")
                 sql.execute("""
                     UPDATE session_exercises SET planned_max_rep_count = 8, performed_max_rep_count = 8,
                         planned_target_side = 'PER_SIDE', performed_target_side = 'PER_SIDE', upper_rep_target_reached = 1
                 """.trimIndent())
             }
+            if (fromVersion == 4) {
+                sql.execute("UPDATE workout_sessions SET status = 'ACTIVE', completed_at = NULL")
+            }
+            if (!hasVersionMarker) sql.execute("DROP TABLE workoutapp_schema")
+
             val repository = SqlWorkoutRepository(sql)
             DatabaseSchemaManager.ensureLatest(sql)
-            assertEquals("4", sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
+            assertEquals("5", sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
             val exercise = repository.getExercise("exercise-1")!!
             val sessionExercise = repository.querySessionExercise("session-exercise-1")
 
@@ -124,8 +138,8 @@ class DatabaseMigrationTest {
             assertEquals(type, exercise.targetType)
             assertEquals(if (fromVersion == 2) 40 else 60, exercise.durationSeconds)
             assertEquals(5, exercise.repCount)
-            val expectedSide = if (fromVersion == 3) TargetSide.PER_SIDE else TargetSide.BILATERAL
-            val expectedMaximum = if (fromVersion == 3) 8 else null
+            val expectedSide = if (fromVersion >= 3) TargetSide.PER_SIDE else TargetSide.BILATERAL
+            val expectedMaximum = if (fromVersion >= 3) 8 else null
             assertEquals(expectedSide, exercise.targetSide)
             assertEquals(expectedMaximum, exercise.maxRepCount)
             assertNull(exercise.movementLadder)
@@ -139,8 +153,19 @@ class DatabaseMigrationTest {
             assertEquals(expectedSide, sessionExercise.performedTargetSide)
             assertEquals(expectedMaximum, sessionExercise.plannedMaxRepCount)
             assertEquals(expectedMaximum, sessionExercise.performedMaxRepCount)
-            assertEquals(if (fromVersion == 3) true else null, sessionExercise.upperRepTargetReached)
+            assertEquals(if (fromVersion >= 3) true else null, sessionExercise.upperRepTargetReached)
             assertNull(sessionExercise.performedMovementLevel)
+            assertFalse(sessionExercise.keepNextTargetUnchanged)
+
+            if (fromVersion == 4) {
+                WorkoutApplication(repository).setKeepNextTargetUnchanged("session-1", sessionExercise.id, true)
+                val resumedApp = WorkoutApplication(SqlWorkoutRepository(sql))
+                val resumed = resumedApp.activeSession()!!
+                assertEquals(sessionExercise.copy(keepNextTargetUnchanged = true), resumed.exercises.single())
+                resumedApp.finishSession(resumed.id)
+                assertEquals(exercise, repository.getExercise(exercise.id))
+                assertTrue(resumedApp.history().single().exercises.single().keepNextTargetUnchanged)
+            }
         }
     }
 

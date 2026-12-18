@@ -352,6 +352,19 @@ class WorkoutApplication(
         updated
     }
 
+    fun setKeepNextTargetUnchanged(
+        sessionId: String,
+        sessionExerciseId: String,
+        keepUnchanged: Boolean,
+    ): WorkoutSession = repository.transaction {
+        val session = requireActiveSession(sessionId)
+        val entry = session.exercises.firstOrNull { it.id == sessionExerciseId }
+            ?: throw WorkoutException("missing_session_exercise", "The exercise is not in this session")
+        session.copy(exercises = session.exercises.map {
+            if (it.id == entry.id) it.copy(keepNextTargetUnchanged = keepUnchanged) else it
+        }).also(repository::updateSession)
+    }
+
     fun addExerciseToSession(sessionId: String, exerciseId: String): WorkoutSession = repository.transaction {
         val session = requireActiveSession(sessionId)
         val exercise = requireExercise(exerciseId)
@@ -412,6 +425,7 @@ class WorkoutApplication(
         advanceMovementEntryIds.forEach { id ->
             val entry = entries[id]
             val level = entry?.performedMovementLevel
+            if (entry != null && level != null && entry.keepNextTargetUnchanged) return@forEach
             if (entry == null || level == null || !entry.canAdvanceMovement()) {
                 throw WorkoutException("movement_not_ready", "Complete the current rung's advancement target before advancing.")
             }
@@ -424,7 +438,7 @@ class WorkoutApplication(
             }
             repository.updateExercise(exercise.copy(movementLadder = ladder.copy(currentRung = level.rung + 1)))
         }
-        session.exercises.filter { it.performedMovementLevel == null }.forEach { entry ->
+        session.exercises.filter { it.performedMovementLevel == null && !it.keepNextTargetUnchanged }.forEach { entry ->
             val exercise = requireExercise(entry.performedExerciseId)
             val adjustment = when (entry.outcome) {
                 ExerciseOutcome.COMPLETED -> if (entry.performedMaxRepCount == null || entry.upperRepTargetReached == true) {
