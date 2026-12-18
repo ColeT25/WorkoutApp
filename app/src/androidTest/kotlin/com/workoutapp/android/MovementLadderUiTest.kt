@@ -54,10 +54,10 @@ class MovementLadderUiTest {
             reveal("Advance to the next rung when I finish")
             tap("Advance to the next rung when I finish")
             tap("Keep next target unchanged")
-            assertTrue(awaitText("Keep next target unchanged").isChecked)
-            assertFalse(isVisible("Advance to the next rung when I finish"))
+            assertKeepNextTargetUnchanged(expected = true)
+            awaitHidden("Advance to the next rung when I finish")
             tap("Keep next target unchanged")
-            assertFalse(awaitText("Keep next target unchanged").isChecked)
+            assertKeepNextTargetUnchanged(expected = false)
             reveal("Advance to the next rung when I finish")
             tap("Keep next target unchanged")
         }
@@ -65,14 +65,14 @@ class MovementLadderUiTest {
             tap("Resume workout")
             awaitText("1 of 1 exercises marked")
             reveal("Keep next target unchanged")
-            assertTrue(awaitText("Keep next target unchanged").isChecked)
-            assertFalse(isVisible("Advance to the next rung when I finish"))
+            assertKeepNextTargetUnchanged(expected = true)
+            awaitHidden("Advance to the next rung when I finish")
             finishWorkout()
 
             startWorkout()
             awaitText("To advance, complete 2 sets of 8 reps.")
             reveal("Keep next target unchanged")
-            assertFalse(awaitText("Keep next target unchanged").isChecked)
+            assertKeepNextTargetUnchanged(expected = false)
             tap("Within range")
             assertFalse(isVisible("Advance to the next rung when I finish"))
             finishWorkout()
@@ -152,14 +152,14 @@ class MovementLadderUiTest {
 
             startWorkout("Generic weighted workout")
             awaitText("2 sets × 8 reps  ·  30 lb")
-            assertFalse(awaitText("Keep next target unchanged").isChecked)
+            assertKeepNextTargetUnchanged(expected = false)
             tap("Too hard")
             tap("Keep next target unchanged")
             finishWorkout()
 
             startWorkout("Generic weighted workout")
             awaitText("2 sets × 8 reps  ·  30 lb")
-            assertFalse(awaitText("Keep next target unchanged").isChecked)
+            assertKeepNextTargetUnchanged(expected = false)
             tap("Completed")
             finishWorkout()
 
@@ -171,6 +171,23 @@ class MovementLadderUiTest {
             app.cancelSession(checkNotNull(app.activeSession()).id)
             assertEquals(2, app.history().count { it.workoutName == "Generic weighted workout" })
         }
+    }
+
+    private fun assertKeepNextTargetUnchanged(expected: Boolean) {
+        reveal("Keep next target unchanged")
+        AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val app = WorkoutApplication(SqlWorkoutRepository(sql))
+            val entry = checkNotNull(app.activeSession()).exercises.single()
+            assertEquals("Saved checkbox selection for ${entry.performedExerciseName}", expected, entry.keepNextTargetUnchanged)
+        }
+    }
+
+    private fun awaitHidden(text: String) {
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (isVisible(text) && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(100)
+        }
+        assertFalse("Still visible: $text", isVisible(text))
     }
 
     private fun isEmulatorProperty(property: String): Boolean =
