@@ -63,6 +63,7 @@ class MovementLadderUiTest {
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             tap("Resume workout")
+            awaitText("Active workout")
             awaitText("1 of 1 exercises marked")
             reveal("Keep next target unchanged")
             assertKeepNextTargetUnchanged(expected = true)
@@ -174,7 +175,7 @@ class MovementLadderUiTest {
     }
 
     private fun assertKeepNextTargetUnchanged(expected: Boolean) {
-        reveal("Keep next target unchanged")
+        awaitText("Keep next target unchanged")
         AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
             val app = WorkoutApplication(SqlWorkoutRepository(sql))
             val entry = checkNotNull(app.activeSession()).exercises.single()
@@ -199,6 +200,7 @@ class MovementLadderUiTest {
         tap("Start workout")
         awaitText("Customize $workoutName")
         tap("Start workout")
+        awaitText("Active workout")
     }
 
     private fun finishWorkout() {
