@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -70,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -745,6 +748,9 @@ private fun ActiveSessionScreen(state: WorkoutUiState, viewModel: WorkoutViewMod
                         movementAdvancements = ArrayList(movementAdvancements - entry.id)
                     }
                 },
+                onKeepNextTargetUnchanged = { keepUnchanged ->
+                    viewModel.setKeepNextTargetUnchanged(session.id, entry.id, keepUnchanged)
+                },
                 advanceMovement = entry.id in movementAdvancements,
                 onAdvanceMovement = { advance ->
                     movementAdvancements = ArrayList(if (advance) movementAdvancements + entry.id else movementAdvancements - entry.id)
@@ -760,7 +766,9 @@ private fun ActiveSessionScreen(state: WorkoutUiState, viewModel: WorkoutViewMod
         }
         OutlinedTextField(sessionNote, { sessionNote = it }, label = { Text("Workout notes") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
         Button(onClick = {
-            val advance = session.exercises.filter { it.id in movementAdvancements && it.canAdvanceMovement() }.map { it.id }.toSet()
+            val advance = session.exercises.filter {
+                it.id in movementAdvancements && !it.keepNextTargetUnchanged && it.canAdvanceMovement()
+            }.map { it.id }.toSet()
             viewModel.finishSession(session.id, sessionNote, advance)
         }, modifier = Modifier.fillMaxWidth()) {
             Text("Finish workout")
@@ -859,6 +867,7 @@ private fun SessionExerciseCard(
     entry: SessionExercise,
     onEdit: () -> Unit,
     onMark: (ExerciseOutcome, String, Boolean?) -> Unit,
+    onKeepNextTargetUnchanged: (Boolean) -> Unit,
     advanceMovement: Boolean,
     onAdvanceMovement: (Boolean) -> Unit,
     onChooseEasier: () -> Unit,
@@ -933,7 +942,19 @@ private fun SessionExerciseCard(
                     onMark(ExerciseOutcome.NOT_COMPLETED, note, null)
                 }
             }
-            if (entry.canAdvanceMovement()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                    value = entry.keepNextTargetUnchanged,
+                    role = Role.Checkbox,
+                    onValueChange = onKeepNextTargetUnchanged,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = entry.keepNextTargetUnchanged, onCheckedChange = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Keep next target unchanged")
+            }
+            if (!entry.keepNextTargetUnchanged && entry.canAdvanceMovement()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = advanceMovement, onCheckedChange = onAdvanceMovement)
                     Text("Advance to the next rung when I finish", Modifier.clickable { onAdvanceMovement(!advanceMovement) })

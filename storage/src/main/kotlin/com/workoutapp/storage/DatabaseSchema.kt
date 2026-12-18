@@ -1,7 +1,7 @@
 package com.workoutapp.storage
 
 object DatabaseSchema {
-    const val CURRENT_VERSION = 4
+    const val CURRENT_VERSION = 5
 
     val statements = listOf(
         """
@@ -89,6 +89,7 @@ object DatabaseSchema {
             performed_target_side TEXT NOT NULL DEFAULT 'BILATERAL',
             upper_rep_target_reached INTEGER,
             performed_movement_level TEXT,
+            keep_next_target_unchanged INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (session_id) REFERENCES workout_sessions(id)
         )
         """.trimIndent(),
@@ -121,6 +122,9 @@ object DatabaseSchema {
             add("ALTER TABLE exercises ADD COLUMN movement_ladder TEXT")
             add("ALTER TABLE session_exercises ADD COLUMN performed_movement_level TEXT")
         }
+        if (fromVersion < 5 && toVersion >= 5) {
+            add("ALTER TABLE session_exercises ADD COLUMN keep_next_target_unchanged INTEGER NOT NULL DEFAULT 0")
+        }
         if (fromVersion < toVersion) {
             add("CREATE TABLE IF NOT EXISTS workoutapp_schema (version INTEGER NOT NULL)")
             add("INSERT INTO workoutapp_schema (version) SELECT $toVersion WHERE NOT EXISTS (SELECT 1 FROM workoutapp_schema)")
@@ -150,7 +154,10 @@ object DatabaseSchemaManager {
         val version = recordedVersion ?: run {
             val columns = sql.query("PRAGMA table_info(exercises)").map { it["name"] }
             when {
-                "movement_ladder" in columns -> 4
+                "movement_ladder" in columns -> {
+                    val sessionColumns = sql.query("PRAGMA table_info(session_exercises)").map { it["name"] }
+                    if ("keep_next_target_unchanged" in sessionColumns) 5 else 4
+                }
                 "max_rep_count" in columns -> 3
                 "target_type" in columns -> 2
                 else -> 1

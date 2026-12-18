@@ -251,6 +251,50 @@ class WorkoutApplicationTest {
     }
 
     @Test
+    fun `holding next weight preserves both outcomes and only applies to this entry for one session`() {
+        val press = app.createExercise("Press", 3, 5, 50.0, 5.0, 2.5)
+        val squat = app.createExercise("Squat", 3, 8, 100.0, 5.0, 7.5)
+        val row = app.createExercise("Row", 2, 10, 60.0, 5.0, 2.5)
+        val workout = app.createWorkout("Full body")
+        listOf(press, squat, row).forEach { app.addExerciseToWorkout(workout.id, it.id) }
+        val plannedWorkout = repository.workouts.getValue(workout.id)
+        val session = app.startSession(workout.id)
+        val (pressEntry, squatEntry) = session.exercises
+        app.updateSessionExercise(session.id, pressEntry.id, press.copy(currentWeightLb = 40.0))
+        app.setKeepNextTargetUnchanged(session.id, pressEntry.id, true)
+        app.recordExerciseOutcome(session.id, press.id, ExerciseOutcome.COMPLETED, note = "Performed 40 lb")
+        app.recordExerciseOutcome(session.id, squat.id, ExerciseOutcome.TOO_HARD)
+        app.recordExerciseOutcome(session.id, row.id, ExerciseOutcome.COMPLETED)
+        val marked = app.setKeepNextTargetUnchanged(session.id, squatEntry.id, true)
+
+        val finished = app.finishSession(session.id)
+        assertEquals(SessionStatus.COMPLETED, finished.status)
+        assertEquals(marked.exercises, finished.exercises)
+        assertEquals(finished, app.history().single())
+        assertEquals(finished, app.finishSession(session.id))
+        assertEquals(40.0, finished.exercises.first().performedWeightLb)
+        assertEquals(press, repository.exercises.getValue(press.id))
+        assertEquals(squat, repository.exercises.getValue(squat.id))
+        assertEquals(65.0, repository.exercises.getValue(row.id).currentWeightLb)
+        assertEquals(plannedWorkout, repository.workouts.getValue(workout.id))
+        assertFailsWith<WorkoutException> { app.setKeepNextTargetUnchanged(session.id, pressEntry.id, false) }
+
+        val next = app.startSession(workout.id)
+        assertTrue(next.exercises.none { it.keepNextTargetUnchanged })
+        assertEquals(50.0, next.exercises.first().performedWeightLb)
+        app.recordExerciseOutcome(next.id, press.id, ExerciseOutcome.COMPLETED)
+        app.recordExerciseOutcome(next.id, squat.id, ExerciseOutcome.TOO_HARD)
+        app.recordExerciseOutcome(next.id, row.id, ExerciseOutcome.NOT_COMPLETED)
+        val nextSquat = next.exercises[1]
+        app.setKeepNextTargetUnchanged(next.id, nextSquat.id, true)
+        app.setKeepNextTargetUnchanged(next.id, nextSquat.id, false)
+        app.finishSession(next.id)
+        assertEquals(55.0, repository.exercises.getValue(press.id).currentWeightLb)
+        assertEquals(92.5, repository.exercises.getValue(squat.id).currentWeightLb)
+        assertEquals(65.0, repository.exercises.getValue(row.id).currentWeightLb)
+    }
+
+    @Test
     fun `substitution adjusts substitute and preserves planned exercise`() {
         val planned = app.createExercise("Barbell Row", 3, 8, 100.0, 5.0, 5.0)
         val substitute = app.createExercise("Cable Row", 3, 10, 60.0, 2.5, 2.5)
@@ -365,14 +409,24 @@ class WorkoutApplicationTest {
         app.addExerciseToWorkout(workout.id, exercise.id)
         val session = app.startSession(workout.id)
 
+        val entry = session.exercises.single()
+        app.recordExerciseOutcome(session.id, exercise.id, ExerciseOutcome.COMPLETED)
+        app.setKeepNextTargetUnchanged(session.id, entry.id, true)
         val cancelled = app.cancelSession(session.id)
 
         assertEquals(SessionStatus.CANCELLED, cancelled.status)
+        assertEquals(cancelled, app.finishSession(session.id))
+        assertFailsWith<WorkoutException> { app.setKeepNextTargetUnchanged(session.id, entry.id, false) }
         assertEquals(null, app.activeSession())
         assertTrue(app.history().isEmpty())
         assertEquals(100.0, repository.exercises.getValue(exercise.id).currentWeightLb)
         assertEquals(SessionStatus.CANCELLED, app.cancelSession(session.id).status)
         app.updateWorkout(workout.id, "Renamed after cancel")
+        val next = app.startSession(workout.id)
+        assertFalse(next.exercises.single().keepNextTargetUnchanged)
+        app.recordExerciseOutcome(next.id, exercise.id, ExerciseOutcome.COMPLETED)
+        app.finishSession(next.id)
+        assertEquals(105.0, repository.exercises.getValue(exercise.id).currentWeightLb)
     }
 
     @Test
@@ -514,9 +568,18 @@ class WorkoutApplicationTest {
         app.finishSession(unconfirmed.id)
         assertEquals(0, rung())
 
+        val held = app.startSession(workout.id)
+        val heldEntry = held.exercises.single()
+        app.recordExerciseOutcome(held.id, owner.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = true)
+        val markedHeld = app.setKeepNextTargetUnchanged(held.id, heldEntry.id, true)
+        val finishedHeld = app.finishSession(held.id, advanceMovementEntryIds = setOf(heldEntry.id))
+        assertEquals(markedHeld.exercises, finishedHeld.exercises)
+        assertEquals(0, rung())
+
         val session = app.startSession(workout.id)
         val marked = app.recordExerciseOutcome(session.id, owner.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = true)
         val entry = marked.exercises.single()
+        assertFalse(entry.keepNextTargetUnchanged)
         assertTrue(entry.canAdvanceMovement())
         val finished = app.finishSession(session.id, advanceMovementEntryIds = setOf(entry.id))
         assertEquals(finished, app.finishSession(session.id, advanceMovementEntryIds = setOf(entry.id)))
@@ -551,7 +614,12 @@ class WorkoutApplicationTest {
         app.finishSession(first.id, advanceMovementEntryIds = setOf(first.exercises.single().id))
 
         val second = app.startSession(workout.id)
-        val easier = app.selectEasierSessionMovement(second.id, second.exercises.single().id, 0).exercises.single()
+        val entryId = second.exercises.single().id
+        app.setKeepNextTargetUnchanged(second.id, entryId, true)
+        val easier = app.selectEasierSessionMovement(second.id, entryId, 0).exercises.single()
+        assertTrue(easier.keepNextTargetUnchanged)
+        val restoredProgression = app.setKeepNextTargetUnchanged(second.id, entryId, false).exercises.single()
+        assertEquals(easier.copy(keepNextTargetUnchanged = false), restoredProgression)
         assertEquals(easy.id, easier.performedExerciseId)
         assertEquals(8, easier.performedRepCount)
         assertEquals(35, easier.plannedDurationSeconds)

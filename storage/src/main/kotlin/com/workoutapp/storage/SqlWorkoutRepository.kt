@@ -126,7 +126,7 @@ class SqlWorkoutRepository(
 
     private fun insertSessionExercise(sessionId: String, entry: SessionExercise) {
         sql.execute(
-            "INSERT INTO session_exercises (id, session_id, position, planned_exercise_id, planned_exercise_name, planned_set_count, planned_rep_count, planned_weight_lb, performed_exercise_id, performed_exercise_name, performed_set_count, performed_rep_count, performed_weight_lb, performed_increase_lb, performed_decrease_lb, outcome, note, planned_target_type, planned_duration_seconds, performed_target_type, performed_duration_seconds, is_ad_hoc, planned_max_rep_count, planned_target_side, performed_max_rep_count, performed_target_side, upper_rep_target_reached, performed_movement_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO session_exercises (id, session_id, position, planned_exercise_id, planned_exercise_name, planned_set_count, planned_rep_count, planned_weight_lb, performed_exercise_id, performed_exercise_name, performed_set_count, performed_rep_count, performed_weight_lb, performed_increase_lb, performed_decrease_lb, outcome, note, planned_target_type, planned_duration_seconds, performed_target_type, performed_duration_seconds, is_ad_hoc, planned_max_rep_count, planned_target_side, performed_max_rep_count, performed_target_side, upper_rep_target_reached, performed_movement_level, keep_next_target_unchanged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             listOf(
                 entry.id,
                 sessionId,
@@ -156,6 +156,7 @@ class SqlWorkoutRepository(
                 entry.performedTargetSide.name,
                 entry.upperRepTargetReached?.asInt(),
                 entry.performedMovementLevel?.let { Json.encodeToString(it) },
+                entry.keepNextTargetUnchanged.asInt(),
             ),
         )
     }
@@ -230,6 +231,7 @@ class SqlWorkoutRepository(
         performedTargetSide = TargetSide.valueOf(string("performed_target_side")),
         upperRepTargetReached = intOrNull("upper_rep_target_reached")?.let { it != 0 },
         performedMovementLevel = stringOrNull("performed_movement_level")?.let { Json.decodeFromString<MovementLevel>(it) },
+        keepNextTargetUnchanged = int("keep_next_target_unchanged") != 0,
     )
 
     private fun Map<String, Any?>.string(name: String): String = this[name]?.toString()

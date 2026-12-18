@@ -239,6 +239,10 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         applicationCore.recordExerciseOutcome(sessionId, plannedExerciseId, outcome, note, upperRepTargetReached)
     }
 
+    fun setKeepNextTargetUnchanged(sessionId: String, entryId: String, keepUnchanged: Boolean) = runAction {
+        applicationCore.setKeepNextTargetUnchanged(sessionId, entryId, keepUnchanged)
+    }
+
     fun addSessionExercise(sessionId: String, exerciseId: String): Boolean = runAction {
         applicationCore.addExerciseToSession(sessionId, exerciseId)
     }
