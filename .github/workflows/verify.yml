@@ -105,11 +105,10 @@ jobs:
             screenshots="$RUNNER_TEMP/workoutapp-program-import-screenshots"
             mkdir -p "$screenshots"
             for name in 01-initial-preview 02-exercise-decision 03-final-confirmation; do
-              if timeout 15s adb exec-out run-as com.workoutapp.android cat "files/program-import-screens/$name.png" > "$screenshots/$name.png" &&
-                test -s "$screenshots/$name.png"; then
-                continue
+              source="files/program-import-screens/$name.png"
+              if timeout 5s adb shell run-as com.workoutapp.android test -f "$source"; then
+                timeout 15s adb exec-out run-as com.workoutapp.android cat "$source" > "$screenshots/$name.png" || rm -f "$screenshots/$name.png"
               fi
-              rm -f "$screenshots/$name.png"
             done
             timeout 20s adb logcat -d -t 3000 > "$diagnostics/logcat.txt" 2>&1 || true
             timeout 10s adb emu kill || true
@@ -135,11 +134,14 @@ jobs:
           done
           bash ./gradlew :app:connectedDebugAndroidTest --no-daemon \
             -Pandroid.testInstrumentationRunnerArguments.class=com.workoutapp.android.MovementLadderUiTest
-          cp -r app/build/outputs/androidTest-results/connected "$diagnostics/movement-ladder-results"
-
-          adb shell pm clear com.workoutapp.android
-          bash ./gradlew :app:connectedDebugAndroidTest --no-daemon \
-            -Pandroid.testInstrumentationRunnerArguments.class=com.workoutapp.android.ProgramImportUiTest
+          # Run the second test directly so Gradle does not remove the screenshots with the APKs.
+          adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+          test "$(adb shell pm clear com.workoutapp.android | tr -d '\r')" = Success
+          adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w -r \
+            -e class com.workoutapp.android.ProgramImportUiTest \
+            com.workoutapp.android.test/androidx.test.runner.AndroidJUnitRunner \
+            | tee "$diagnostics/program-import-instrumentation.txt"
 
       - name: Verify both Android smoke tests ran and passed
         shell: bash
@@ -150,25 +152,29 @@ jobs:
           from xml.etree import ElementTree
 
           diagnostics = Path(os.environ["RUNNER_TEMP"]) / "workoutapp-android-smoke"
-          expected = [
-              (diagnostics / "movement-ladder-results", "MovementLadderUiTest", "completesAdvancesRegressesAndShowsFrozenHistory"),
-              (Path("app/build/outputs/androidTest-results/connected"), "ProgramImportUiTest", "reviewsCancelsAndImportsSyntheticPrograms"),
+          reports = Path("app/build/outputs/androidTest-results/connected")
+          test_class = "com.workoutapp.android.MovementLadderUiTest"
+          test_name = "completesAdvancesRegressesAndShowsFrozenHistory"
+          cases = [
+              case
+              for report in reports.rglob("TEST-*.xml")
+              for case in ElementTree.parse(report).iter("testcase")
+              if case.get("classname") == test_class and case.get("name") == test_name
           ]
-          for reports, class_name, test_name in expected:
-              test_class = f"com.workoutapp.android.{class_name}"
-              cases = [
-                  case
-                  for report in reports.rglob("TEST-*.xml")
-                  for case in ElementTree.parse(report).iter("testcase")
-                  if case.get("classname") == test_class and case.get("name") == test_name
-              ]
-              if not cases or any(
-                  case.find(tag) is not None
-                  for case in cases
-                  for tag in ("error", "failure", "skipped")
-              ):
-                  raise SystemExit(f"No passing instrumentation result for {test_class}.{test_name}")
-              print(f"Passed {test_class}.{test_name} on API 35")
+          if not cases or any(
+              case.find(tag) is not None
+              for case in cases
+              for tag in ("error", "failure", "skipped")
+          ):
+              raise SystemExit(f"No passing instrumentation result for {test_class}.{test_name}")
+          print(f"Passed {test_class}.{test_name} on API 35")
+
+          test_class = "com.workoutapp.android.ProgramImportUiTest"
+          test_name = "reviewsCancelsAndImportsSyntheticPrograms"
+          output = (diagnostics / "program-import-instrumentation.txt").read_text().splitlines()
+          if "OK (1 test)" not in output or f"INSTRUMENTATION_STATUS: test={test_name}" not in output:
+              raise SystemExit(f"No passing instrumentation result for {test_class}.{test_name}")
+          print(f"Passed {test_class}.{test_name} on API 35")
 
           screenshots = Path(os.environ["RUNNER_TEMP"]) / "workoutapp-program-import-screenshots"
           for name in ("01-initial-preview", "02-exercise-decision", "03-final-confirmation"):
