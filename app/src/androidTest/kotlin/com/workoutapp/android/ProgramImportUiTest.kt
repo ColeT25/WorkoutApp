@@ -84,6 +84,7 @@ class ProgramImportUiTest {
                 tap("Review import summary")
                 await("Confirm program import")
                 await("Create 1 exercise")
+                screenshot("03-final-confirmation")
                 withApp { app ->
                     assertEquals(before, Triple(app.listExercises(true), app.listWorkouts(true), app.history()))
                 }
@@ -170,6 +171,7 @@ class ProgramImportUiTest {
         await("Every exercise in \"Mobility Only\" was skipped. Restore an exercise, add one in the workout editor, or skip this workout.")
         tap("Review import summary")
         assertFalse("A workout with only skipped exercises must block confirmation", find("Confirm program import") != null)
+        reveal("Skip Mobility Only")
         tap("Skip Mobility Only")
     }
 
