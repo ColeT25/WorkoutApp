@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -45,6 +47,10 @@ jobs:
       - name: Build debug APK
         run: bash ./gradlew :app:assembleDebug --no-daemon -PversionCode=$((GITHUB_RUN_NUMBER + 1))
 
+      - name: Build Android test APK
+        if: github.event_name == 'pull_request'
+        run: bash ./gradlew :app:assembleDebugAndroidTest --no-daemon -PversionCode=$((GITHUB_RUN_NUMBER + 1))
+
       - name: Run Android lint
         run: bash ./gradlew :app:lintDebug --no-daemon
 
@@ -55,7 +61,16 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Upload Android test APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: workoutapp-android-test-apk
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+
   android-smoke:
+    needs: verify
     name: Android smoke (API 35)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -67,11 +82,17 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
-      - name: Set up Java
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+      - name: Download debug APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          distribution: temurin
-          java-version: '17'
+          name: workoutapp-debug-apk
+          path: smoke-apks
+
+      - name: Download Android test APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: workoutapp-android-test-apk
+          path: smoke-apks
 
       - name: Prepare an accelerated API 35 emulator
         shell: bash
@@ -132,16 +153,19 @@ jobs:
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$scale" 0
           done
-          bash ./gradlew :app:connectedDebugAndroidTest --no-daemon \
-            -Pandroid.testInstrumentationRunnerArguments.class=com.workoutapp.android.MovementLadderUiTest
-          # Run the second test directly so Gradle does not remove the screenshots with the APKs.
-          adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -t smoke-apks/app-debug.apk
+          adb install -t smoke-apks/app-debug-androidTest.apk
+          run_test() {
+            class_name="$1"
+            output="$2"
+            adb shell am instrument -w -r \
+              -e class "com.workoutapp.android.$class_name" \
+              com.workoutapp.android.test/androidx.test.runner.AndroidJUnitRunner \
+              | tee "$diagnostics/$output"
+          }
+          run_test MovementLadderUiTest movement-ladder-instrumentation.txt
           test "$(adb shell pm clear com.workoutapp.android | tr -d '\r')" = Success
-          adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w -r \
-            -e class com.workoutapp.android.ProgramImportUiTest \
-            com.workoutapp.android.test/androidx.test.runner.AndroidJUnitRunner \
-            | tee "$diagnostics/program-import-instrumentation.txt"
+          run_test ProgramImportUiTest program-import-instrumentation.txt
 
       - name: Verify both Android smoke tests ran and passed
         shell: bash
@@ -149,32 +173,17 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
-          from xml.etree import ElementTree
 
           diagnostics = Path(os.environ["RUNNER_TEMP"]) / "workoutapp-android-smoke"
-          reports = Path("app/build/outputs/androidTest-results/connected")
-          test_class = "com.workoutapp.android.MovementLadderUiTest"
-          test_name = "completesAdvancesRegressesAndShowsFrozenHistory"
-          cases = [
-              case
-              for report in reports.rglob("TEST-*.xml")
-              for case in ElementTree.parse(report).iter("testcase")
-              if case.get("classname") == test_class and case.get("name") == test_name
+          expected = [
+              ("movement-ladder-instrumentation.txt", "completesAdvancesRegressesAndShowsFrozenHistory"),
+              ("program-import-instrumentation.txt", "reviewsCancelsAndImportsSyntheticPrograms"),
           ]
-          if not cases or any(
-              case.find(tag) is not None
-              for case in cases
-              for tag in ("error", "failure", "skipped")
-          ):
-              raise SystemExit(f"No passing instrumentation result for {test_class}.{test_name}")
-          print(f"Passed {test_class}.{test_name} on API 35")
-
-          test_class = "com.workoutapp.android.ProgramImportUiTest"
-          test_name = "reviewsCancelsAndImportsSyntheticPrograms"
-          output = (diagnostics / "program-import-instrumentation.txt").read_text().splitlines()
-          if "OK (1 test)" not in output or f"INSTRUMENTATION_STATUS: test={test_name}" not in output:
-              raise SystemExit(f"No passing instrumentation result for {test_class}.{test_name}")
-          print(f"Passed {test_class}.{test_name} on API 35")
+          for log_name, test_name in expected:
+              output = (diagnostics / log_name).read_text().splitlines()
+              if "OK (1 test)" not in output or f"INSTRUMENTATION_STATUS: test={test_name}" not in output:
+                  raise SystemExit(f"No passing instrumentation result for {test_name}")
+              print(f"Passed {test_name} on API 35")
 
           screenshots = Path(os.environ["RUNNER_TEMP"]) / "workoutapp-program-import-screenshots"
           for name in ("01-initial-preview", "02-exercise-decision", "03-final-confirmation"):
@@ -188,10 +197,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: workoutapp-android-smoke
-          path: |
-            app/build/reports/androidTests/connected/
-            app/build/outputs/androidTest-results/connected/
-            ${{ runner.temp }}/workoutapp-android-smoke/
+          path: ${{ runner.temp }}/workoutapp-android-smoke/
           retention-days: 7
 
       - name: Upload program import screenshots
