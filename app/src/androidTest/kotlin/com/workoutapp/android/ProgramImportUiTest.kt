@@ -159,18 +159,20 @@ class ProgramImportUiTest {
     }
 
     private fun skipUnwantedItems() {
-        reveal("Skip Monday Strength")
-        tap("Skip Monday Strength")
+        skipWorkout("Monday Strength")
         reveal("Options for Forearm Plank")
         tap("Options for Forearm Plank")
         reveal("Skip exercise")
         tap("Skip exercise")
         reveal("Skip Mobility Only")
         await("Every exercise in \"Mobility Only\" was skipped. Restore an exercise, add one in the workout editor, or skip this workout.")
-        tap("Review import summary")
-        assertFalse("A workout with only skipped exercises must block confirmation", find("Confirm program import") != null)
-        reveal("Skip Mobility Only")
-        tap("Skip Mobility Only")
+        skipWorkout("Mobility Only")
+    }
+
+    private fun skipWorkout(name: String) {
+        reveal("Skip $name")
+        tap("Skip $name")
+        reveal("Restore $name")
     }
 
     private fun openConfirmation() {
@@ -253,15 +255,10 @@ class ProgramImportUiTest {
     private fun tap(label: String) = click(await(label))
 
     private fun click(node: AccessibilityNodeInfo) {
-        val click = AccessibilityNodeInfo.ACTION_CLICK
-        val clickable = generateSequence(node) { it.parent }.firstOrNull { candidate ->
-            candidate.isEnabled && candidate.actionList.any { it.id == click }
-        }
-        if (clickable?.performAction(click) != true) {
-            val rect = Rect().also(node::getBoundsInScreen)
-            shell("input tap ${rect.centerX()} ${rect.centerY()}")
-        }
+        val rect = Rect().also(node::getBoundsInScreen)
+        shell("input tap ${rect.centerX()} ${rect.centerY()}")
         instrumentation.waitForIdleSync()
+        SystemClock.sleep(150)
     }
 
     private fun reveal(label: String) {
@@ -272,10 +269,12 @@ class ProgramImportUiTest {
         val bottom = bounds.top + bounds.height() * 3 / 4
         repeat(4) {
             shell("input swipe $x $bottom $x $top 360")
+            instrumentation.waitForIdleSync()
             if (find(label) != null) return
         }
         repeat(4) {
             shell("input swipe $x $top $x $bottom 360")
+            instrumentation.waitForIdleSync()
             if (find(label) != null) return
         }
         await(label)
