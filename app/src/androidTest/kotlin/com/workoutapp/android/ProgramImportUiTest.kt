@@ -57,16 +57,18 @@ class ProgramImportUiTest {
         val before = withApp { app ->
             Triple(app.listExercises(includeArchived = true), app.listWorkouts(includeArchived = true), app.history())
         }
+        val mixedFile = "synthetic-mixed-conflicts.json"
         val firstFile = "synthetic-conflict.json"
         val secondFile = "synthetic-separate-copy.json"
         val resolver = context.contentResolver
         val files = mutableListOf<Uri>()
         try {
+            files += writeFixture(mixedFile, "Travel Strength", "Saturday Strength", includeWorkoutConflicts = true)
             files += writeFixture(firstFile, "Travel Strength", "Saturday Strength")
             files += writeFixture(secondFile, "Travel Strength B", "Saturday Strength B")
             ActivityScenario.launch(MainActivity::class.java).use {
                 tap("Plans")
-                openFixture(firstFile)
+                openFixture(mixedFile)
                 await("Needs a decision")
                 await("Ready to import")
                 screenshot("01-initial-preview")
@@ -80,7 +82,16 @@ class ProgramImportUiTest {
                 await("Keep both")
                 screenshot("02-exercise-decision")
                 tap("Keep both")
-                skipUnwantedItems()
+                skipPlank()
+                reveal("Skip Mobility Only")
+                await("Every exercise in \"Mobility Only\" was skipped. Restore an exercise, add one in the workout editor, or skip this workout.")
+                tap("Cancel")
+                await("Plans")
+
+                openFixture(firstFile)
+                tap("Review Bench Press")
+                tap("Keep both")
+                skipPlank()
                 openConfirmation()
                 await("Create 1 exercise")
                 screenshot("03-final-confirmation")
@@ -96,13 +107,12 @@ class ProgramImportUiTest {
                 openFixture(firstFile)
                 tap("Review Bench Press")
                 tap("Use my existing exercise")
-                skipUnwantedItems()
+                skipPlank()
                 openConfirmation()
                 await("Reuse 2 exercises")
                 await("Create 0 exercises")
                 await("Add 2 workouts")
                 await("Exercises · Forearm Plank")
-                await("Workouts · Monday Strength, Mobility Only")
                 await("Incoming · Travel Strength")
                 screenshot("03-final-confirmation")
                 tap("Confirm import")
@@ -129,7 +139,7 @@ class ProgramImportUiTest {
                     Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Travel Bench Press") },
                 ))
                 tap("Keep separate copy")
-                skipUnwantedItems()
+                skipPlank()
                 openConfirmation()
                 await("Reuse 1 exercise")
                 await("Create 1 exercise")
@@ -158,21 +168,12 @@ class ProgramImportUiTest {
         }
     }
 
-    private fun skipUnwantedItems() {
-        skipWorkout("Monday Strength")
+    private fun skipPlank() {
         reveal("Options for Forearm Plank")
         tap("Options for Forearm Plank")
         reveal("Skip exercise")
         tap("Skip exercise")
-        reveal("Skip Mobility Only")
-        await("Every exercise in \"Mobility Only\" was skipped. Restore an exercise, add one in the workout editor, or skip this workout.")
-        skipWorkout("Mobility Only")
-    }
-
-    private fun skipWorkout(name: String) {
-        reveal("Skip $name")
-        tap("Skip $name")
-        reveal("Restore $name")
+        reveal("Restore Forearm Plank")
     }
 
     private fun openConfirmation() {
@@ -207,7 +208,20 @@ class ProgramImportUiTest {
         await("Review program")
     }
 
-    private fun writeFixture(fileName: String, monday: String, saturday: String): Uri {
+    private fun writeFixture(
+        fileName: String,
+        monday: String,
+        saturday: String,
+        includeWorkoutConflicts: Boolean = false,
+    ): Uri {
+        val workouts = listOf(
+            ProgramWorkout(monday, listOf("bench", "squat"), listOf("MONDAY")),
+            ProgramWorkout(saturday, listOf("bench"), listOf("SATURDAY")),
+        )
+        val workoutConflicts = listOf(
+            ProgramWorkout("Monday Strength", listOf("squat"), listOf("TUESDAY")),
+            ProgramWorkout("Mobility Only", listOf("plank"), listOf("SUNDAY")),
+        )
         val program = WorkoutProgram(
             version = 1,
             exercises = listOf(
@@ -215,12 +229,7 @@ class ProgramImportUiTest {
                 ProgramExercise("squat", "Goblet Squat", 2, ProgramTarget.Reps(10), 45.0, 5.0, 5.0),
                 ProgramExercise("plank", "Forearm Plank", 2, ProgramTarget.Time(30), 0.0, 0.0, 0.0),
             ),
-            workouts = listOf(
-                ProgramWorkout(monday, listOf("bench", "squat"), listOf("MONDAY")),
-                ProgramWorkout(saturday, listOf("bench"), listOf("SATURDAY")),
-                ProgramWorkout("Monday Strength", listOf("squat"), listOf("TUESDAY")),
-                ProgramWorkout("Mobility Only", listOf("plank"), listOf("SUNDAY")),
-            ),
+            workouts = if (includeWorkoutConflicts) workouts + workoutConflicts else workouts,
         )
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
