@@ -44,12 +44,14 @@ jobs:
       - name: Run JVM tests
         run: bash ./gradlew :core:test :storage:test :workout-agent:test --no-daemon
 
-      - name: Build debug APK
-        run: bash ./gradlew :app:assembleDebug --no-daemon -PversionCode=$((GITHUB_RUN_NUMBER + 1))
-
-      - name: Build Android test APK
-        if: github.event_name == 'pull_request'
-        run: bash ./gradlew :app:assembleDebugAndroidTest --no-daemon -PversionCode=$((GITHUB_RUN_NUMBER + 1))
+      - name: Build debug APKs
+        shell: bash
+        run: |
+          tasks=(:app:assembleDebug)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            tasks+=(:app:assembleDebugAndroidTest)
+          fi
+          bash ./gradlew "${tasks[@]}" --no-daemon -PversionCode=$((GITHUB_RUN_NUMBER + 1))
 
       - name: Run Android lint
         run: bash ./gradlew :app:lintDebug --no-daemon

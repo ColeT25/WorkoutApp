@@ -81,8 +81,7 @@ class ProgramImportUiTest {
                 screenshot("02-exercise-decision")
                 tap("Keep both")
                 skipUnwantedItems()
-                tap("Review import summary")
-                await("Confirm program import")
+                openConfirmation()
                 await("Create 1 exercise")
                 screenshot("03-final-confirmation")
                 withApp { app ->
@@ -98,8 +97,7 @@ class ProgramImportUiTest {
                 tap("Review Bench Press")
                 tap("Use my existing exercise")
                 skipUnwantedItems()
-                tap("Review import summary")
-                await("Confirm program import")
+                openConfirmation()
                 await("Reuse 2 exercises")
                 await("Create 0 exercises")
                 await("Add 2 workouts")
@@ -132,7 +130,7 @@ class ProgramImportUiTest {
                 ))
                 tap("Keep separate copy")
                 skipUnwantedItems()
-                tap("Review import summary")
+                openConfirmation()
                 await("Reuse 1 exercise")
                 await("Create 1 exercise")
                 tap("Confirm import")
@@ -173,6 +171,21 @@ class ProgramImportUiTest {
         assertFalse("A workout with only skipped exercises must block confirmation", find("Confirm program import") != null)
         reveal("Skip Mobility Only")
         tap("Skip Mobility Only")
+    }
+
+    private fun openConfirmation() {
+        reveal("All decisions are complete.")
+        repeat(3) {
+            val summary = await("Review import summary")
+            val bounds = Rect().also(summary::getBoundsInScreen)
+            shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+            val deadline = SystemClock.uptimeMillis() + 2_000
+            while (SystemClock.uptimeMillis() < deadline) {
+                if (find("Confirm program import") != null) return
+                SystemClock.sleep(100)
+            }
+        }
+        await("Confirm program import")
     }
 
     private fun openFixture(name: String) {
