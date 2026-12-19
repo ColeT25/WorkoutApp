@@ -127,7 +127,7 @@ jobs:
           collect_diagnostics() {
             screenshots="$RUNNER_TEMP/workoutapp-program-import-screenshots"
             mkdir -p "$screenshots"
-            for name in 01-initial-preview 02-exercise-decision 03-final-confirmation; do
+            for name in 01-initial-preview 02-exercise-decision 03-final-confirmation 04-timed-exercise-decision; do
               source="files/program-import-screens/$name.png"
               if timeout 5s adb shell run-as com.workoutapp.android test -f "$source"; then
                 timeout 15s adb exec-out run-as com.workoutapp.android cat "$source" > "$screenshots/$name.png" || rm -f "$screenshots/$name.png"
@@ -188,7 +188,9 @@ jobs:
               print(f"Passed {test_name} on API 35")
 
           screenshots = Path(os.environ["RUNNER_TEMP"]) / "workoutapp-program-import-screenshots"
-          for name in ("01-initial-preview", "02-exercise-decision", "03-final-confirmation"):
+          for name in (
+              "01-initial-preview", "02-exercise-decision", "03-final-confirmation", "04-timed-exercise-decision",
+          ):
               with (screenshots / f"{name}.png").open("rb") as file:
                   if file.read(8) != b"\x89PNG\r\n\x1a\n":
                       raise SystemExit(f"Missing or invalid screenshot: {name}")

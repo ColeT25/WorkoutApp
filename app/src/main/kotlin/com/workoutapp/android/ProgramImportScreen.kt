@@ -385,12 +385,13 @@ private fun ExerciseDecision(
         }
         if (existing != null && !existing.archived) {
             item {
+                val target = existing.choiceTarget(onPhoneNames)
                 val effect = if (incomingWorkouts.isEmpty()) {
-                    "Reuse ${existing.name} with its current settings. No existing workouts will change."
+                    "Reuse ${existing.name} $target. No existing workouts will change."
                 } else {
                     val names = incomingWorkouts.joinToString { it.displayName() }
                     val verb = if (incomingWorkouts.size == 1) "uses" else "use"
-                    "$names $verb ${existing.name} at ${existing.currentWeightLb.weightLabel()}. No existing workouts will change."
+                    "$names $verb ${existing.name} $target. No existing workouts will change."
                 }
                 DecisionOption("Use my existing exercise", effect, onReuse)
             }
@@ -399,7 +400,7 @@ private fun ExerciseDecision(
             item {
                 DecisionOption(
                     "Keep both",
-                    "Create ${separateName} at ${incoming.startingWeightLb.weightLabel()}. No existing workouts will change.",
+                    "Create $separateName ${incoming.choiceTarget(incomingNames)}. No existing workouts will change.",
                     onKeepBoth,
                 )
             }
@@ -569,6 +570,31 @@ private fun String.weekdayLabel() = lowercase().replaceFirstChar(Char::uppercase
 private fun Double.weightLabel() = "${toString().removeSuffix(".0")} lb"
 private fun Exercise.targetLabel() = targetDescription(targetType, repCount, maxRepCount, durationSeconds, targetSide)
 private fun noun(count: Int, singular: String) = if (count == 1) singular else "${singular}s"
+
+private fun Exercise.choiceTarget(movementNames: Map<String, String>): String {
+    val ladder = movementLadder ?: return fixedChoiceTarget(setCount, targetLabel(), currentWeightLb)
+    val rung = ladder.rungs.getOrNull(ladder.currentRung) ?: return "with its movement ladder settings"
+    return ladderChoiceTarget(ladder.currentRung, movementNames[rung.exerciseId], rung.sets, rung.target)
+}
+
+private fun ProgramExercise.choiceTarget(movementNames: Map<String, String>): String {
+    val ladder = movementLadder ?: return fixedChoiceTarget(sets, target.description(), startingWeightLb)
+    val rung = ladder.rungs.getOrNull(ladder.currentRung) ?: return "with its movement ladder settings"
+    return ladderChoiceTarget(ladder.currentRung, movementNames[rung.exerciseKey], rung.sets, rung.target)
+}
+
+private fun fixedChoiceTarget(sets: Int, target: String, weightLb: Double): String {
+    val prescription = setTargetLabel(sets, target)
+    return if (weightLb > 0) "for $prescription at ${weightLb.weightLabel()}" else "for $prescription"
+}
+
+private fun ladderChoiceTarget(index: Int, movement: String?, sets: Int, target: ProgramTarget): String {
+    val prescription = setTargetLabel(sets, target.description())
+    val details = listOfNotNull(movement, prescription).joinToString(" · ")
+    return "with its current ladder rung ${index + 1} ($details)"
+}
+
+private fun setTargetLabel(sets: Int, target: String) = "$sets ${noun(sets, "set")} × $target"
 
 private fun rungLabel(index: Int, name: String, sets: Int, target: ProgramTarget, current: Int): String {
     val label = "${index + 1}. $name · $sets sets × ${target.description()}"

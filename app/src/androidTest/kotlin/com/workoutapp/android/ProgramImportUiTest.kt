@@ -13,10 +13,15 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.workoutapp.core.ExerciseOutcome
+import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.MovementRung
 import com.workoutapp.core.ProgramExercise
 import com.workoutapp.core.ProgramJson
+import com.workoutapp.core.ProgramMovementLadder
+import com.workoutapp.core.ProgramMovementRung
 import com.workoutapp.core.ProgramTarget
 import com.workoutapp.core.ProgramWorkout
+import com.workoutapp.core.TargetSide
 import com.workoutapp.core.WorkoutApplication
 import com.workoutapp.core.WorkoutProgram
 import com.workoutapp.storage.SqlWorkoutRepository
@@ -176,6 +181,65 @@ class ProgramImportUiTest {
         } finally {
             files.forEach { resolver.delete(it, null, null) }
         }
+        verifyNonWeightedChoices()
+    }
+
+    private fun verifyNonWeightedChoices() {
+        withApp { app ->
+            app.createExercise("Plank Hold", 2, 1, 0.0, 0.0, 0.0, ExerciseTargetType.TIME, durationSeconds = 45)
+            app.createExercise("Split Squat", 2, 8, 0.0, 0.0, 0.0, maxRepCount = 12, targetSide = TargetSide.PER_SIDE)
+            val assisted = app.createExercise("Assisted Pull-up", 2, 5, 0.0, 0.0, 0.0)
+            val strict = app.createExercise("Strict Pull-up", 3, 5, 0.0, 0.0, 0.0)
+            val ladder = app.createExercise("Pull-up Progression", 3, 5, 0.0, 0.0, 0.0)
+            app.setMovementLadder(ladder.id, listOf(
+                MovementRung(assisted.id, 2, ProgramTarget.Reps(5)),
+                MovementRung(strict.id, 3, ProgramTarget.Reps(5)),
+            ))
+        }
+        val ladder = ProgramMovementLadder(listOf(
+            ProgramMovementRung("assisted", 2, ProgramTarget.Reps(5)),
+            ProgramMovementRung("strict", 3, ProgramTarget.Reps(5)),
+        ))
+        val program = WorkoutProgram(
+            version = 1,
+            exercises = listOf(
+                ProgramExercise("hold", "Plank Hold", 3, ProgramTarget.Time(30), 0.0, 0.0, 0.0),
+                ProgramExercise("split", "Split Squat", 3, ProgramTarget.RepRange(6, 10, TargetSide.PER_SIDE), 0.0, 0.0, 0.0),
+                ProgramExercise("assisted", "Assisted Pull-up", 2, ProgramTarget.Reps(5), 0.0, 0.0, 0.0),
+                ProgramExercise("strict", "Strict Pull-up", 3, ProgramTarget.Reps(5), 0.0, 0.0, 0.0),
+                ProgramExercise("ladder", "Pull-up Progression", 4, ProgramTarget.Reps(5), 0.0, 0.0, 0.0, ladder),
+            ),
+            workouts = listOf(ProgramWorkout("Travel Circuit", listOf("hold", "split", "ladder"), emptyList())),
+        )
+        val fileName = "synthetic-non-weighted-conflicts.json"
+        val uri = writeProgram(fileName, program)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                tap("Plans")
+                openFixture(fileName)
+                tap("Review Plank Hold")
+                await("Travel Circuit uses Plank Hold for 2 sets × 45 sec. No existing workouts will change.")
+                await("Create Plank Hold (imported) for 3 sets × 30 sec. No existing workouts will change.")
+                screenshot("04-timed-exercise-decision")
+                tap("Back to preview")
+
+                reveal("Review Split Squat")
+                tap("Review Split Squat")
+                await("Travel Circuit uses Split Squat for 2 sets × 8–12 reps per side. No existing workouts will change.")
+                await("Create Split Squat (imported) for 3 sets × 6–10 reps per side. No existing workouts will change.")
+                tap("Back to preview")
+
+                reveal("Review Pull-up Progression")
+                tap("Review Pull-up Progression")
+                val rung = "with its current ladder rung 1 (Assisted Pull-up · 2 sets × 5 reps)"
+                reveal("Travel Circuit uses Pull-up Progression $rung. No existing workouts will change.")
+                reveal("Create Pull-up Progression (imported) $rung. No existing workouts will change.")
+                tap("Cancel")
+                await("Plans")
+            }
+        } finally {
+            context.contentResolver.delete(uri, null, null)
+        }
     }
 
     private fun skipPlank() {
@@ -241,6 +305,10 @@ class ProgramImportUiTest {
             ),
             workouts = if (includeWorkoutConflicts) workouts + workoutConflicts else workouts,
         )
+        return writeProgram(fileName, program)
+    }
+
+    private fun writeProgram(fileName: String, program: WorkoutProgram): Uri {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
             put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
