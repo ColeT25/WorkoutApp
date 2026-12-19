@@ -68,6 +68,16 @@ class ProgramImportUiTest {
             files += writeFixture(secondFile, "Travel Strength B", "Saturday Strength B")
             ActivityScenario.launch(MainActivity::class.java).use {
                 tap("Plans")
+                openFixture(firstFile)
+                tap("Review Bench Press")
+                tap("Keep both")
+                openConfirmation()
+                await("Create 2 exercises")
+                await("Incoming · Travel Strength")
+                screenshot("03-final-confirmation")
+                tap("Cancel")
+                await("Plans")
+
                 openFixture(mixedFile)
                 await("Needs a decision")
                 await("Ready to import")
@@ -264,8 +274,14 @@ class ProgramImportUiTest {
     private fun tap(label: String) = click(await(label))
 
     private fun click(node: AccessibilityNodeInfo) {
-        val rect = Rect().also(node::getBoundsInScreen)
-        shell("input tap ${rect.centerX()} ${rect.centerY()}")
+        val action = AccessibilityNodeInfo.ACTION_CLICK
+        val clickable = generateSequence(node) { it.parent }.firstOrNull { candidate ->
+            candidate.isEnabled && candidate.actionList.any { it.id == action }
+        }
+        if (clickable?.performAction(action) != true) {
+            val rect = Rect().also(node::getBoundsInScreen)
+            shell("input tap ${rect.centerX()} ${rect.centerY()}")
+        }
         instrumentation.waitForIdleSync()
         SystemClock.sleep(150)
     }
