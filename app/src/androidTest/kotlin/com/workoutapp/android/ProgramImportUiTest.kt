@@ -238,6 +238,8 @@ class ProgramImportUiTest {
         AndroidSqlExecutor(context).use { block(WorkoutApplication(SqlWorkoutRepository(it))) }
 
     private fun screenshot(name: String) {
+        // Compose can publish semantics before the emulator displays the new frame.
+        SystemClock.sleep(500)
         instrumentation.waitForIdleSync()
         val directory = File(context.filesDir, "program-import-screens").apply { mkdirs() }
         val bitmap = checkNotNull(automation.takeScreenshot())
