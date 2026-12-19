@@ -17,6 +17,7 @@ import com.workoutapp.core.TargetSide
 import com.workoutapp.core.ProgramExerciseAction
 import com.workoutapp.core.ProgramImportPreview
 import com.workoutapp.core.ProgramJson
+import com.workoutapp.core.Workout
 import com.workoutapp.core.WorkoutApplication
 import com.workoutapp.core.WorkoutProgram
 import com.workoutapp.core.WorkoutException
@@ -45,8 +46,8 @@ enum class AppScreen {
 data class WorkoutUiState(
     val screen: AppScreen = AppScreen.TODAY,
     val exercises: List<Exercise> = emptyList(),
-    val workouts: List<com.workoutapp.core.Workout> = emptyList(),
-    val todayWorkouts: List<com.workoutapp.core.Workout> = emptyList(),
+    val workouts: List<Workout> = emptyList(),
+    val todayWorkouts: List<Workout> = emptyList(),
     val history: List<WorkoutSession> = emptyList(),
     val activeSession: WorkoutSession? = null,
     val editingExerciseId: String? = null,
@@ -60,13 +61,20 @@ data class ProgramImportDraft(
     val program: WorkoutProgram,
     val actions: Map<String, ProgramExerciseAction> = emptyMap(),
     val skippedWorkouts: Set<Int> = emptySet(),
+    val separateExerciseKeys: Set<String> = emptySet(),
+    val workoutsWithExercises: Set<Int> = program.workouts.indices.filter { program.workouts[it].exerciseKeys.isNotEmpty() }.toSet(),
 ) {
-    fun selectedProgram(): WorkoutProgram = program.copy(
-        workouts = program.workouts.filterIndexed { index, _ -> index !in skippedWorkouts },
-    )
+    val selectedWorkoutIndices: List<Int> get() = program.workouts.indices.filterNot { it in skippedWorkouts }
+
+    fun selectedProgram(): WorkoutProgram = program.copy(workouts = selectedWorkoutIndices.map { program.workouts[it] })
 }
 
-data class ProgramReview(val draft: ProgramImportDraft, val preview: ProgramImportPreview)
+data class ProgramReview(
+    val draft: ProgramImportDraft,
+    val preview: ProgramImportPreview,
+    val phoneExercises: List<Exercise>,
+    val phoneWorkouts: List<Workout>,
+)
 
 class WorkoutViewModel(application: Application) : AndroidViewModel(application) {
     private val executor = AndroidSqlExecutor(application)
@@ -127,7 +135,12 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun editProgramDraft(draft: ProgramImportDraft) {
-        programReview = ProgramReview(draft, applicationCore.programs.preview(draft.selectedProgram(), draft.actions))
+        programReview = ProgramReview(
+            draft,
+            applicationCore.programs.preview(draft.selectedProgram(), draft.actions, draft.separateExerciseKeys),
+            applicationCore.listExercises(includeArchived = true),
+            applicationCore.listWorkouts(includeArchived = true),
+        )
     }
 
     fun cancelProgramPreview() {
@@ -143,6 +156,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
                 review.draft.actions,
                 allowScheduleOverlap = review.preview.scheduleOverlaps.isNotEmpty(),
                 reviewed = review.preview,
+                createSeparately = review.draft.separateExerciseKeys,
             )
             cancelProgramPreview()
             refresh()

@@ -106,7 +106,12 @@ sealed interface ProgramExerciseAction {
     data object Skip : ProgramExerciseAction
 }
 
-data class ProgramImportProblem(val code: String, val message: String)
+data class ProgramImportProblem(
+    val code: String,
+    val message: String,
+    val exerciseKey: String? = null,
+    val workoutIndex: Int? = null,
+)
 
 data class ProgramFieldDifference(val field: String, val incoming: String, val existing: String)
 

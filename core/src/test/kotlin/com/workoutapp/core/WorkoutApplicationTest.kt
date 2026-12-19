@@ -95,6 +95,26 @@ class WorkoutApplicationTest {
     }
 
     @Test
+    fun `explicit separate copy never falls back to exact reuse`() {
+        val existing = app.createExercise("Step-up", 2, 10, 5.0, 2.5, 1.0)
+        val program = WorkoutProgram(1, listOf(programExercise()), emptyList())
+        val separate = setOf("step")
+
+        val blocked = app.programs.preview(program, createSeparately = separate)
+        assertEquals("duplicate_exercise", blocked.problems.single().code)
+        assertEquals("step", blocked.problems.single().exerciseKey)
+        assertNull(blocked.exercises.single().reusedExercise)
+        assertFailsWith<WorkoutException> { app.programs.importProgram(program, createSeparately = separate) }
+        assertEquals(listOf(existing), app.listExercises())
+
+        val renamed = program.copy(exercises = listOf(program.exercises.single().copy(name = "Step-up (imported)")))
+        val preview = app.programs.preview(renamed, createSeparately = separate)
+        assertTrue(preview.problems.isEmpty())
+        app.programs.importProgram(renamed, reviewed = preview, createSeparately = separate)
+        assertEquals(listOf("Step-up", "Step-up (imported)"), app.listExercises().map { it.name })
+    }
+
+    @Test
     fun `draft edits and skips are revalidated and no preview writes rows`() {
         val existingExercise = app.createExercise("Step-up", 2, 10, 5.0, 2.5, 1.0)
         val existingWorkout = app.createWorkout("Basics")

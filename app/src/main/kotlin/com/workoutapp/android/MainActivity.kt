@@ -142,7 +142,7 @@ private fun WorkoutApp(viewModel: WorkoutViewModel) {
             onBack = viewModel::cancelProgramPreview,
         ) {
             viewModel.programReview?.let {
-                ProgramImportScreen(it, state.exercises, viewModel::editProgramDraft, viewModel::importReviewedProgram)
+                ProgramImportScreen(it, viewModel::editProgramDraft, viewModel::importReviewedProgram)
             }
         }
         AppScreen.HISTORY -> MainScaffold(viewModel, AppScreen.HISTORY, snackbarHostState) { HistoryScreen(state) }
