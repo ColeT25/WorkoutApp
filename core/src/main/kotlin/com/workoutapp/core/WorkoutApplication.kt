@@ -25,6 +25,7 @@ class WorkoutApplication(
         durationSeconds: Int = DEFAULT_DURATION_SECONDS,
         maxRepCount: Int? = null,
         targetSide: TargetSide = TargetSide.BILATERAL,
+        progression: Progression? = null,
     ): Exercise = repository.transaction {
         validateExerciseValues(name, setCount, repCount, currentWeightLb, increaseLb, decreaseLb, durationSeconds, targetType, maxRepCount)
         if (repository.listExercises(includeArchived = true).any { it.name.equals(name.trim(), ignoreCase = true) }) {
@@ -42,7 +43,8 @@ class WorkoutApplication(
             durationSeconds = durationSeconds,
             maxRepCount = maxRepCount,
             targetSide = targetSide,
-        ).also(repository::insertExercise)
+            progression = progression,
+        ).also { it.validateProgression() }.also(repository::insertExercise)
     }
 
     fun updateExercise(
@@ -57,6 +59,8 @@ class WorkoutApplication(
         durationSeconds: Int = DEFAULT_DURATION_SECONDS,
         maxRepCount: Int? = null,
         targetSide: TargetSide = TargetSide.BILATERAL,
+        progression: Progression? = null,
+        replaceProgression: Boolean = progression != null,
     ): Exercise = repository.transaction {
         val existing = requireExercise(id)
         validateExerciseValues(name, setCount, repCount, currentWeightLb, increaseLb, decreaseLb, durationSeconds, targetType, maxRepCount)
@@ -77,7 +81,8 @@ class WorkoutApplication(
             durationSeconds = durationSeconds,
             maxRepCount = maxRepCount,
             targetSide = targetSide,
-        ).also(repository::updateExercise)
+            progression = if (replaceProgression) progression else existing.progression,
+        ).also { it.validateProgression() }.also(repository::updateExercise)
     }
 
     fun setMovementLadder(id: String, rungs: List<MovementRung>): Exercise = repository.transaction {
@@ -99,7 +104,12 @@ class WorkoutApplication(
                     }
                 }
         }
-        exercise.copy(movementLadder = ladder).also(repository::updateExercise)
+        if (ladder != null && exercise.progression != null) {
+            exercise.copy(movementLadder = ladder, progression = null, increaseLb = 0.0, decreaseLb = 0.0)
+                .also(repository::updateExercise)
+        } else {
+            exercise.copy(movementLadder = ladder).also(repository::updateExercise)
+        }
     }
 
     fun selectEasierMovement(id: String, rung: Int): Exercise = repository.transaction {
@@ -310,6 +320,11 @@ class WorkoutApplication(
             targets.name, targets.setCount, targets.repCount, targets.currentWeightLb, targets.increaseLb,
             targets.decreaseLb, targets.durationSeconds, targets.targetType, targets.maxRepCount,
         )
+        if (entry.performedProgression != null &&
+            (targets.increaseLb != entry.performedIncreaseLb || targets.decreaseLb != entry.performedDecreaseLb)
+        ) {
+            throw WorkoutException("invalid_session_exercise", "Edit configured progression in Plans.")
+        }
         val edited = entry.copy(
             performedSetCount = targets.setCount,
             performedRepCount = targets.repCount,
@@ -440,16 +455,8 @@ class WorkoutApplication(
         }
         session.exercises.filter { it.performedMovementLevel == null && !it.keepNextTargetUnchanged }.forEach { entry ->
             val exercise = requireExercise(entry.performedExerciseId)
-            val adjustment = when (entry.outcome) {
-                ExerciseOutcome.COMPLETED -> if (entry.performedMaxRepCount == null || entry.upperRepTargetReached == true) {
-                    entry.performedIncreaseLb
-                } else {
-                    0.0
-                }
-                ExerciseOutcome.TOO_HARD -> -entry.performedDecreaseLb
-                ExerciseOutcome.NOT_COMPLETED, null -> 0.0
-            }
-            repository.updateExercise(exercise.copy(currentWeightLb = (exercise.currentWeightLb + adjustment).coerceAtLeast(0.0)))
+            val next = exercise.afterSession(entry)
+            if (next != exercise) repository.updateExercise(next)
         }
         val completed = session.copy(
             status = SessionStatus.COMPLETED,
@@ -522,6 +529,7 @@ class WorkoutApplication(
             performedMaxRepCount = performed.maxRepCount,
             performedTargetSide = performed.targetSide,
             performedMovementLevel = ladder?.level(selected.id, ladder.currentRung),
+            performedProgression = performed.progression,
         )
     }
 

@@ -33,9 +33,9 @@ It also accepts optional `additionalExerciseIds`, which append existing exercise
 
 Exercise create and update commands accept `targetType` (`REPS` by default or `TIME`) and `targetSide` (`BILATERAL` by default or `PER_SIDE`). For a fixed rep target send `reps`. For a range send `reps` as the minimum and `maxReps` as the upper bound. For a timed hold send `seconds` or `durationSeconds` (default 60). With `PER_SIDE`, the target applies to both sides in every set and the set count stays the same. Holds are self-reported through the existing exercise outcomes.
 
-For a rep range, report `COMPLETED` when every set reached at least the minimum on all required sides. Include `"upperRepTargetReached":true` if every set also reached the upper bound on all required sides, or `false` if at least one set or side stopped short of the upper bound. Finishing with `true` applies the configured weight increase once. Finishing with `false` keeps the weight, `TOO_HARD` applies the configured decrease, and `NOT_COMPLETED` keeps the weight. For fixed reps and timed holds, `COMPLETED` still applies the configured increase once. Omit `upperRepTargetReached` for other outcomes and fixed or timed targets.
+For a rep range, report `COMPLETED` when every set reached at least the minimum on all required sides. Set `upperRepTargetReached` to `true` when all sets also reached the upper bound on all required sides. Set it to `false` for a completion within the range, which leaves the next target where it is. Omit the field for other outcomes and fixed or timed targets.
 
-Session responses include planned and performed target sides, any respective maximum rep count, and the upper-target result when recorded. The session retains these values when exercise definitions are edited.
+Create and update commands accept the optional `progression` object from the [program format](program-format.md). An update that omits the object preserves the current rule. Send `"progression":null` to switch to legacy weight amounts. Exercise responses include configured rules in `progression`, and session entries retain them in `performedProgression` alongside the planned and performed targets.
 
 Example sequence:
 
@@ -90,7 +90,7 @@ Send the edited program and actions to `import_program` to confirm. The import r
 8. Or cancel the session; cancellation applies no progression and is omitted from completed history.
 9. Inspect state, history, or get_session to verify snapshots, target values, temporary entries, and progression.
 
-The shared core rejects plan edits while any session is active, requires an outcome for every exercise, clamps weight at zero, and makes repeated `finish_session` calls safe.
+The shared core requires an outcome for every exercise, clamps weight at zero, and makes repeated `finish_session` calls safe.
 
 ## Repeatable smoke check
 

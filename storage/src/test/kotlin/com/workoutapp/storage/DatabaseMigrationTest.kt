@@ -1,6 +1,7 @@
 package com.workoutapp.storage
 
 import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.Progression
 import com.workoutapp.core.TargetSide
 import com.workoutapp.core.WorkoutApplication
 import java.sql.Connection
@@ -36,6 +37,30 @@ class DatabaseMigrationTest {
     @Test
     fun `version four without a version marker migrates the session flag`() =
         assertMigration(fromVersion = 4, hasVersionMarker = false)
+
+    @Test
+    fun `version five preserves the saved workout override and defaults progression to legacy weight`() =
+        assertMigration(fromVersion = 5)
+
+    @Test
+    fun `configured progression and its active snapshot survive reopening the repository`() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
+            val sql = TestSqlExecutor(connection)
+            val app = WorkoutApplication(SqlWorkoutRepository(sql))
+            val rule = Progression.HoldDuration(5, 25)
+            val exercise = app.createExercise(
+                "Static hold", 2, 1, 0.0, 0.0, 0.0,
+                targetType = ExerciseTargetType.TIME, durationSeconds = 20, progression = rule,
+            )
+            val workout = app.createWorkout("Generic hold workout")
+            app.addExerciseToWorkout(workout.id, exercise.id)
+            val started = app.startSession(workout.id)
+            val reopened = WorkoutApplication(SqlWorkoutRepository(sql))
+            assertEquals(rule, reopened.listExercises().single().progression)
+            assertEquals(started, reopened.activeSession())
+            assertEquals(rule, reopened.activeSession()?.exercises?.single()?.performedProgression)
+        }
+    }
 
     private fun assertMigration(fromVersion: Int, hasVersionMarker: Boolean = true) {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { connection ->
@@ -124,11 +149,14 @@ class DatabaseMigrationTest {
             if (fromVersion == 4) {
                 sql.execute("UPDATE workout_sessions SET status = 'ACTIVE', completed_at = NULL")
             }
+            if (fromVersion == 5) {
+                sql.execute("UPDATE session_exercises SET keep_next_target_unchanged = 1")
+            }
             if (!hasVersionMarker) sql.execute("DROP TABLE workoutapp_schema")
 
             val repository = SqlWorkoutRepository(sql)
             DatabaseSchemaManager.ensureLatest(sql)
-            assertEquals("5", sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
+            assertEquals(DatabaseSchema.CURRENT_VERSION.toString(), sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
             val exercise = repository.getExercise("exercise-1")!!
             val sessionExercise = repository.querySessionExercise("session-exercise-1")
 
@@ -143,6 +171,7 @@ class DatabaseMigrationTest {
             assertEquals(expectedSide, exercise.targetSide)
             assertEquals(expectedMaximum, exercise.maxRepCount)
             assertNull(exercise.movementLadder)
+            assertNull(exercise.progression)
             assertEquals("Strong session", sessionExercise.note)
             assertEquals(type, sessionExercise.plannedTargetType)
             assertEquals(type, sessionExercise.performedTargetType)
@@ -155,7 +184,8 @@ class DatabaseMigrationTest {
             assertEquals(expectedMaximum, sessionExercise.performedMaxRepCount)
             assertEquals(if (fromVersion >= 3) true else null, sessionExercise.upperRepTargetReached)
             assertNull(sessionExercise.performedMovementLevel)
-            assertFalse(sessionExercise.keepNextTargetUnchanged)
+            assertNull(sessionExercise.performedProgression)
+            assertEquals(fromVersion == 5, sessionExercise.keepNextTargetUnchanged)
 
             if (fromVersion == 4) {
                 WorkoutApplication(repository).setKeepNextTargetUnchanged("session-1", sessionExercise.id, true)

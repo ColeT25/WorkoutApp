@@ -4,6 +4,7 @@ import com.workoutapp.core.DEFAULT_DURATION_SECONDS
 import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
 import com.workoutapp.core.MovementRung
+import com.workoutapp.core.Progression
 import com.workoutapp.core.ProgramImportPreview
 import com.workoutapp.core.ProgramJson
 import com.workoutapp.core.TargetSide
@@ -47,6 +48,7 @@ class JsonlCommandProcessor(
                 durationSeconds = command.durationSeconds(),
                 maxRepCount = command.optionalInt("maxReps"),
                 targetSide = command.targetSide(),
+                progression = command["progression"]?.let(ProgramJson::decodeProgression),
             ).toJson()
             "update_exercise" -> application.updateExercise(
                 id = command.requiredString("id"),
@@ -60,6 +62,8 @@ class JsonlCommandProcessor(
                 durationSeconds = command.durationSeconds(),
                 maxRepCount = command.optionalInt("maxReps"),
                 targetSide = command.targetSide(),
+                progression = command["progression"]?.let(ProgramJson::decodeProgression),
+                replaceProgression = "progression" in command,
             ).toJson()
             "set_movement_ladder" -> application.setMovementLadder(
                 id = command.requiredString("id"),
@@ -206,6 +210,7 @@ class JsonlCommandProcessor(
         put("increaseLb", increaseLb)
         put("decreaseLb", decreaseLb)
         put("archived", archived)
+        progression?.let { put("progression", movementJson.encodeToJsonElement(Progression.serializer(), it)) }
         movementLadder?.let { put("movementLadder", movementJson.encodeToJsonElement(com.workoutapp.core.MovementLadder.serializer(), it)) }
     }
 
@@ -249,6 +254,9 @@ class JsonlCommandProcessor(
                 put("performedWeightLb", entry.performedWeightLb)
                 put("performedIncreaseLb", entry.performedIncreaseLb)
                 put("performedDecreaseLb", entry.performedDecreaseLb)
+                entry.performedProgression?.let {
+                    put("performedProgression", movementJson.encodeToJsonElement(Progression.serializer(), it))
+                }
                 put("outcome", entry.outcome?.name)
                 entry.upperRepTargetReached?.let { put("upperRepTargetReached", it) }
                 put("note", entry.note)

@@ -169,16 +169,14 @@ Sessions may also contain workout-level notes.
 
 When a session is finalized:
 
-- Every planned exercise must have an outcome.
-- Completed adds the session’s increase amount to the performed exercise’s current plan weight. Rep ranges require reaching the upper target.
-- Too hard subtracts the session’s decrease amount from the performed exercise’s current plan weight.
-- Not completed leaves the performed exercise's current weight unchanged.
-- Weight cannot fall below zero.
-- Each exercise receives at most one adjustment for that session.
+- Every session entry must have an outcome.
+- A qualifying completion advances one configured dimension on the performed exercise. Rep ranges require reaching the upper target on all required sides.
+- Weight, fixed reps, hold duration, and sets advance by the configured step up to the cap. For a rep range, the bounds shift together until the upper bound reaches the cap. Weight progression also supports a session decrease on a too-hard outcome, down to zero.
+- Movement ladders retain their explicit confirmation and final rung. The workout-only override suppresses advancement for the entry.
 - Repeating finalization is safe and does not apply progression twice.
 - Cancelling an active session applies no progression and removes it from completed history.
 
-Finalization should save the session, its snapshots, and weight adjustments transactionally.
+Finalization saves the session and plan changes transactionally. The session stores its performed progression rule and target snapshots. Legacy rows without a progression object use their existing weight amounts or their saved movement ladder.
 
 The final workout note is supplied as part of finalization. There is no separate save step required by the Android UI.
 
@@ -201,7 +199,7 @@ Each exercise has a set count and one active target mode:
 - `REPS` stores an integer rep target.
 - `TIME` stores an integer duration target in seconds per set.
 
-Switching modes preserves the previous value for the inactive mode. Sessions snapshot the selected mode and value when each entry is added. There is no timer or actual-duration tracking in the initial version. Progressive overload remains weight-only in either target mode.
+Switching modes preserves the previous value for the inactive mode. Sessions snapshot the selected mode and value when each entry is added. There is no timer or actual-duration tracking in the initial version.
 
 ## History and plan changes
 

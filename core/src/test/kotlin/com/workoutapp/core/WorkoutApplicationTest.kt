@@ -45,6 +45,115 @@ class WorkoutApplicationTest {
     private val app = WorkoutApplication(repository, TestClock(), TestIds())
 
     @Test
+    fun `configured progression changes one plan dimension and honors caps and outcomes`() {
+        val weight = app.createExercise("Weighted press", 2, 8, 10.0, 0.0, 2.5, progression = Progression.Weight(5.0, 12.0))
+        val fixed = app.createExercise("Step-up", 2, 8, 0.0, 0.0, 0.0, progression = Progression.Reps(3, 10))
+        val ranged = app.createExercise(
+            "Side raise", 2, 6, 5.0, 0.0, 0.0, maxRepCount = 8,
+            targetSide = TargetSide.PER_SIDE, progression = Progression.Reps(3, 9),
+        )
+        val hold = app.createExercise(
+            "Side hold", 2, 1, 0.0, 0.0, 0.0,
+            targetType = ExerciseTargetType.TIME, durationSeconds = 20,
+            targetSide = TargetSide.PER_SIDE, progression = Progression.HoldDuration(10, 25),
+        )
+        val sets = app.createExercise("Box squat", 2, 6, 15.0, 0.0, 0.0, progression = Progression.Sets(2, 3))
+        val workout = app.createWorkout("Generic circuit")
+        listOf(weight, fixed, ranged, hold, sets).forEach { app.addExerciseToWorkout(workout.id, it.id) }
+
+        val first = app.startSession(workout.id)
+        app.recordExerciseOutcome(first.id, ranged.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = false)
+        app.recordExerciseOutcome(first.id, hold.id, ExerciseOutcome.TOO_HARD)
+        listOf(weight, fixed, sets).forEach { app.recordExerciseOutcome(first.id, it.id, ExerciseOutcome.COMPLETED) }
+        val completed = app.finishSession(first.id)
+        assertEquals(completed, app.finishSession(first.id))
+        assertEquals(weight.copy(currentWeightLb = 12.0), repository.getExercise(weight.id))
+        assertEquals(fixed.copy(repCount = 10), repository.getExercise(fixed.id))
+        assertEquals(ranged, repository.getExercise(ranged.id))
+        assertEquals(hold, repository.getExercise(hold.id))
+        assertEquals(sets.copy(setCount = 3), repository.getExercise(sets.id))
+
+        val second = app.startSession(workout.id)
+        app.recordExerciseOutcome(second.id, ranged.id, ExerciseOutcome.COMPLETED, upperRepTargetReached = true)
+        app.recordExerciseOutcome(second.id, weight.id, ExerciseOutcome.TOO_HARD)
+        listOf(fixed, hold, sets).forEach { app.recordExerciseOutcome(second.id, it.id, ExerciseOutcome.COMPLETED) }
+        app.finishSession(second.id)
+        assertEquals(weight.copy(currentWeightLb = 9.5), repository.getExercise(weight.id))
+        assertEquals(fixed.copy(repCount = 10), repository.getExercise(fixed.id))
+        assertEquals(ranged.copy(repCount = 7, maxRepCount = 9), repository.getExercise(ranged.id))
+        assertEquals(hold.copy(durationSeconds = 25), repository.getExercise(hold.id))
+        assertEquals(sets.copy(setCount = 3), repository.getExercise(sets.id))
+        assertEquals(completed, app.history().single { it.id == first.id })
+        assertEquals(6, app.getSession(second.id)?.exercises?.single { it.plannedExerciseId == ranged.id }?.performedRepCount)
+    }
+
+    @Test
+    fun `temporary targets and the workout override preserve the saved configuration and history`() {
+        val exercise = app.createExercise("Box squat", 2, 6, 10.0, 0.0, 0.0, progression = Progression.Sets(1))
+        val workout = app.createWorkout("Generic circuit")
+        app.addExerciseToWorkout(workout.id, exercise.id)
+
+        fun logWorkout(keep: Boolean): WorkoutSession {
+            val session = app.startSession(workout.id)
+            val entry = session.exercises.single()
+            app.updateSessionExercise(session.id, entry.id, entry.performedExercise().copy(setCount = 1))
+            app.setKeepNextTargetUnchanged(session.id, entry.id, keep)
+            return app.recordExerciseOutcome(session.id, exercise.id, ExerciseOutcome.COMPLETED)
+        }
+
+        val cancelled = app.cancelSession(logWorkout(keep = false).id)
+        assertEquals(cancelled, app.finishSession(cancelled.id))
+        assertEquals(exercise, repository.getExercise(exercise.id))
+        assertTrue(app.history().isEmpty())
+
+        val kept = app.finishSession(logWorkout(keep = true).id)
+        assertEquals(exercise, repository.getExercise(exercise.id))
+        assertTrue(kept.exercises.single().keepNextTargetUnchanged)
+
+        val finished = app.finishSession(logWorkout(keep = false).id)
+        assertEquals(exercise.copy(setCount = 3), repository.getExercise(exercise.id))
+        val entry = finished.exercises.single()
+        assertEquals(2, entry.plannedSetCount)
+        assertEquals(1, entry.performedSetCount)
+        assertEquals(Progression.Sets(1), entry.performedProgression)
+        assertEquals(finished, app.finishSession(finished.id))
+        assertEquals(3, repository.getExercise(exercise.id)?.setCount)
+
+        val active = logWorkout(keep = false)
+        app.updateExercise(exercise.id, exercise.name, 3, 6, 10.0, 0.0, 0.0, progression = Progression.Reps(1))
+        app.finishSession(active.id)
+        assertEquals(exercise.copy(setCount = 3, progression = Progression.Reps(1)), repository.getExercise(exercise.id))
+    }
+
+    @Test
+    fun `invalid progression dimensions steps and caps are rejected`() {
+        val invalid = listOf(
+            Progression.Weight(-1.0), Progression.Weight(Double.POSITIVE_INFINITY), Progression.Weight(1.0, Double.NaN),
+            Progression.Weight(1.0, 9.0), Progression.Reps(0), Progression.Reps(1, 7),
+            Progression.Sets(1, 1), Progression.HoldDuration(1),
+        )
+        for (rule in invalid) {
+            assertEquals("invalid_progression", assertFailsWith<WorkoutException> {
+                app.createExercise("Generic exercise", 2, 6, 10.0, 0.0, 0.0, maxRepCount = 8, progression = rule)
+            }.code)
+        }
+        assertEquals("invalid_progression", assertFailsWith<WorkoutException> {
+            app.createExercise(
+                "Generic hold", 2, 1, 0.0, 0.0, 0.0,
+                targetType = ExerciseTargetType.TIME, progression = Progression.Reps(1),
+            )
+        }.code)
+        val conflicting = programExercise().copy(increaseLb = 1.0, progression = Progression.Sets(1))
+        val withLadder = conflicting.copy(increaseLb = 0.0, decreaseLb = 0.0, movementLadder = ProgramMovementLadder(emptyList()))
+        for (candidate in listOf(conflicting, withLadder)) {
+            val program = WorkoutProgram(PROGRAM_VERSION, listOf(candidate), emptyList())
+            assertTrue(app.programs.preview(program).problems.any { it.code == "invalid_progression" })
+            assertEquals("invalid_progression", assertFailsWith<WorkoutException> { app.programs.importProgram(program) }.code)
+        }
+        assertTrue(app.listExercises().isEmpty())
+    }
+
+    @Test
     fun `program JSON retains fixed targets and requires a supported version`() {
         val program = WorkoutProgram(
             version = 1,

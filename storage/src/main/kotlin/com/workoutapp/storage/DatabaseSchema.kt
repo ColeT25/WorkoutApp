@@ -1,7 +1,7 @@
 package com.workoutapp.storage
 
 object DatabaseSchema {
-    const val CURRENT_VERSION = 5
+    const val CURRENT_VERSION = 6
 
     val statements = listOf(
         """
@@ -18,7 +18,8 @@ object DatabaseSchema {
             archived INTEGER NOT NULL DEFAULT 0,
             max_rep_count INTEGER,
             target_side TEXT NOT NULL DEFAULT 'BILATERAL',
-            movement_ladder TEXT
+            movement_ladder TEXT,
+            progression TEXT
         )
         """.trimIndent(),
         """
@@ -90,6 +91,7 @@ object DatabaseSchema {
             upper_rep_target_reached INTEGER,
             performed_movement_level TEXT,
             keep_next_target_unchanged INTEGER NOT NULL DEFAULT 0,
+            performed_progression TEXT,
             FOREIGN KEY (session_id) REFERENCES workout_sessions(id)
         )
         """.trimIndent(),
@@ -125,6 +127,10 @@ object DatabaseSchema {
         if (fromVersion < 5 && toVersion >= 5) {
             add("ALTER TABLE session_exercises ADD COLUMN keep_next_target_unchanged INTEGER NOT NULL DEFAULT 0")
         }
+        if (fromVersion < 6 && toVersion >= 6) {
+            add("ALTER TABLE exercises ADD COLUMN progression TEXT")
+            add("ALTER TABLE session_exercises ADD COLUMN performed_progression TEXT")
+        }
         if (fromVersion < toVersion) {
             add("CREATE TABLE IF NOT EXISTS workoutapp_schema (version INTEGER NOT NULL)")
             add("INSERT INTO workoutapp_schema (version) SELECT $toVersion WHERE NOT EXISTS (SELECT 1 FROM workoutapp_schema)")
@@ -154,6 +160,7 @@ object DatabaseSchemaManager {
         val version = recordedVersion ?: run {
             val columns = sql.query("PRAGMA table_info(exercises)").map { it["name"] }
             when {
+                "progression" in columns -> 6
                 "movement_ladder" in columns -> {
                     val sessionColumns = sql.query("PRAGMA table_info(session_exercises)").map { it["name"] }
                     if ("keep_next_target_unchanged" in sessionColumns) 5 else 4

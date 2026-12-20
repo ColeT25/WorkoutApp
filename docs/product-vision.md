@@ -20,8 +20,8 @@ Each exercise contains:
 - Rep count, when using rep mode
 - Target duration in seconds per set, when using time mode
 - Current weight
-- Progressive overload increase amount
-- Progressive overload decrease amount
+- One progression dimension with a step and optional cap
+- Optional weight decrease for a too-hard workout
 
 Exercise settings in Plans are shared wherever the same exercise is reused. If an exercise appears in multiple workouts, changing its settings or current weight affects all of those workouts. Switching target modes preserves the previous value for each mode.
 
@@ -62,21 +62,17 @@ The app should track which workouts were completed on each calendar day and prov
 
 An active workout can be cancelled. Cancellation does not apply progression and does not appear as a completed workout in history.
 
-In **Active workout**, edit an unfinished exercise to change its weight, sets, fixed reps, rep range, hold duration, side target, or progression amounts for this session. The entry keeps those values on resume and in history. Recording an outcome locks its targets. Use **Plans** to edit the shared exercise for future sessions. Those edits leave active and past entries unchanged.
-
-Finishing applies the session’s progression amounts to the performed exercise’s current plan weight. For example, if the plan calls for 50 lb and the user logs 40 lb with a 5 lb increase, a qualifying completion records 40 lb in history and sets the next target to 55 lb.
+In **Active workout**, edit an unfinished exercise to change its weight, sets, fixed reps, rep range, hold duration, side target, or legacy weight progression amounts for this session. The entry keeps those values on resume and in history. Recording an outcome locks its targets. Use **Plans** to edit the shared exercise for future sessions. Those edits leave active and past entries unchanged.
 
 ## Progressive overload rules
 
-Each exercise is adjusted at most once per workout session:
+Choose the progression dimension in the exercise editor under **Plans**. New exercises start with uncapped weight progression and both weight amounts set to zero. Weight and sets work with rep and time targets. Reps progression requires a fixed or ranged rep target. Hold progression requires a time target. To use a movement ladder, save the exercise and open **Set up a movement ladder**. Selecting a ladder replaces configured numeric progression. A ladder advances through the existing confirmation flow and stops at the final rung.
 
-- Completed: increase current weight by the exercise's increase amount.
-- Too hard: decrease current weight by the exercise's decrease amount.
-- Not completed: leave current weight unchanged.
+A qualifying completion applies the chosen step once to the current plan target. For fixed reps or holds, complete every set on all required sides. For a range, reach the upper bound in every set on all required sides. Rep progression moves both bounds together and applies the cap to the upper bound. For example, a per-side range of 6–8 with a step of 3 and a cap of 9 becomes 7–9 reps per side. Per-side holds increase the seconds per side. Set progression changes the number of sets, with the side and per-set target preserved.
 
-The increase and decrease amounts are independent settings. Either amount may be zero. Weight must not be reduced below zero.
+The last step can be smaller to reach the cap exactly. Further qualifying completions at the cap keep the target there. **Too hard** applies the saved weight decrease only in weight mode, with a floor of zero. **Not completed** keeps the target. **Keep next target unchanged** applies to the current workout and suppresses progression for that entry.
 
-The adjustment should happen when the session is saved or completed, not once per set.
+Session edits are recorded in history. Progression applies to the current saved target of the performed exercise, including a substitute, and uses the logged outcome and rep-range result. Rep and hold progression require the corresponding target mode in the logged entry. If the plan changes progression rules during an active workout, that entry skips numeric progression. Legacy weight settings retain the existing workout-only increase and decrease controls.
 
 Workout notes are saved when the session is finished. Cancelling a workout discards its unsaved workout note.
 

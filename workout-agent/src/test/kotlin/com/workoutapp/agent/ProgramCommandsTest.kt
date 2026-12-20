@@ -22,6 +22,52 @@ import kotlin.test.assertTrue
 
 class ProgramCommandsTest {
     @Test
+    fun `portable progression retains every numeric dimension through the JSONL commands`() {
+        val directory = Files.createTempDirectory("workoutapp-progression-test")
+        try {
+            val exported = JdbcSqlExecutor(directory.resolve("source.db")).use { executor ->
+                val processor = JsonlCommandProcessor(WorkoutApplication(SqlWorkoutRepository(executor)))
+                val examples = listOf(
+                    """{"name":"Weighted press","reps":8,"progression":{"type":"weight","step":2.5,"cap":30}}""",
+                    """{"name":"Side raise","reps":6,"maxReps":8,"targetSide":"PER_SIDE","progression":{"type":"reps","step":1,"cap":12}}""",
+                    """{"name":"Static hold","targetType":"TIME","seconds":20,"progression":{"type":"hold_duration","step":5,"cap":30}}""",
+                    """{"name":"Box squat","reps":6,"progression":{"type":"sets","step":1}}""",
+                )
+                for (example in examples) {
+                    val command = Json.parseToJsonElement(example).jsonObject
+                    val result = processor.execute(buildJsonObject {
+                        put("op", "create_exercise")
+                        put("sets", 2)
+                        put("weightLb", 0)
+                        put("increaseLb", 0)
+                        put("decreaseLb", 0)
+                        command.forEach { (key, value) -> put(key, value) }
+                    }).getValue("result").jsonObject
+                    assertEquals(
+                        command.getValue("progression").jsonObject.getValue("type"),
+                        result.getValue("progression").jsonObject.getValue("type"),
+                    )
+                }
+                processor.result("export_program").jsonObject
+            }
+            JdbcSqlExecutor(directory.resolve("import.db")).use { executor ->
+                val processor = JsonlCommandProcessor(WorkoutApplication(SqlWorkoutRepository(executor)))
+                val preview = processor.result("preview_program", exported).jsonObject
+                assertTrue(preview.getValue("problems").jsonArray.isEmpty())
+                processor.result("import_program", exported)
+                assertEquals(exported, processor.result("export_program"))
+                assertTrue(processor.result("history").jsonArray.isEmpty())
+            }
+            JdbcSqlExecutor(directory.resolve("import.db")).use { executor ->
+                val processor = JsonlCommandProcessor(WorkoutApplication(SqlWorkoutRepository(executor)))
+                assertEquals(exported, processor.result("export_program"))
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `preview resolves collisions and the imported program survives restart without touching history`() {
         val directory = Files.createTempDirectory("workoutapp-program-test")
         try {

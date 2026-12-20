@@ -110,23 +110,25 @@ class ProgramTransfer internal constructor(
                 ProgramExerciseAction.Skip -> null
                 null -> nameMatch?.takeIf { exercise.key !in createSeparately && !it.archived && nameDifferences.isEmpty() }
             }
-            if (action == null && reused == null) {
+            val createsExercise = action == null && reused == null
+            if (createsExercise || (!skipped && exercise.progression != null)) {
                 val incoming = exercise.toExercise("")
                 try {
                     validateExerciseValues(
                         incoming.name, incoming.setCount, incoming.repCount, incoming.currentWeightLb,
                         incoming.increaseLb, incoming.decreaseLb, incoming.durationSeconds, incoming.targetType, incoming.maxRepCount,
                     )
+                    incoming.validateProgression(hasLadder = exercise.movementLadder != null)
                 } catch (error: WorkoutException) {
                     problems += ProgramImportProblem(error.code, "Exercise \"$name\": ${error.message}", exerciseKey = exercise.key)
                 }
-                if (nameMatch != null || !createdNames.add(name)) {
-                    problems += ProgramImportProblem(
-                        "duplicate_exercise",
-                        "Exercise \"$name\" needs a different name to be added as a separate exercise.",
-                        exerciseKey = exercise.key,
-                    )
-                }
+            }
+            if (createsExercise && (nameMatch != null || !createdNames.add(name))) {
+                problems += ProgramImportProblem(
+                    "duplicate_exercise",
+                    "Exercise \"$name\" needs a different name to be added as a separate exercise.",
+                    exerciseKey = exercise.key,
+                )
             }
             ProgramExercisePreview(
                 key = exercise.key,
@@ -235,8 +237,14 @@ fun ProgramExercise.differencesFrom(exercise: Exercise): List<ProgramFieldDiffer
         compare("Decrease (lb)", decreaseLb, exercise.decreaseLb)
         compare(
             "Progression",
-            if (movementLadder == null) "Weight" else "Movement ladder",
-            if (exercise.movementLadder == null) "Weight" else "Movement ladder",
+            progressionLabel(movementLadder != null, progression),
+            progressionLabel(exercise.movementLadder != null, exercise.progression),
         )
     }
+}
+
+fun progressionLabel(hasMovementLadder: Boolean, progression: Progression?): String = when {
+    hasMovementLadder -> "Movement ladder"
+    progression != null -> progression.description()
+    else -> "Weight progression"
 }
