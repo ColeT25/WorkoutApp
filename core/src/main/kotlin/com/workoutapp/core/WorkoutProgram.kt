@@ -7,6 +7,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -30,6 +31,7 @@ data class ProgramExercise(
     val increaseLb: Double,
     val decreaseLb: Double,
     val movementLadder: ProgramMovementLadder? = null,
+    val progression: Progression? = null,
 ) {
     internal fun toExercise(id: String) = Exercise(
         id = id,
@@ -47,6 +49,7 @@ data class ProgramExercise(
         durationSeconds = (target as? ProgramTarget.Time)?.seconds ?: DEFAULT_DURATION_SECONDS,
         maxRepCount = (target as? ProgramTarget.RepRange)?.maxReps,
         targetSide = target.side,
+        progression = progression,
     )
 }
 
@@ -155,6 +158,7 @@ object ProgramJson {
             val exercise = item as? JsonObject ?: return@forEachIndexed
             exercise.rejectQuotedNumbers("exercises[$index]", "sets", "startingWeightLb", "increaseLb", "decreaseLb")
             (exercise["target"] as? JsonObject)?.checkTargetNumbers("exercises[$index].target")
+            (exercise["progression"] as? JsonObject)?.rejectQuotedNumbers("exercises[$index].progression", "step", "cap")
             val ladder = exercise["movementLadder"] as? JsonObject
             ladder?.rejectQuotedNumbers("exercises[$index].movementLadder", "currentRung")
             (ladder?.get("rungs") as? JsonArray)?.forEachIndexed rung@{ position, value ->
@@ -169,6 +173,14 @@ object ProgramJson {
 
     fun toJson(program: WorkoutProgram): JsonObject = encodeJson {
         json.encodeToJsonElement(WorkoutProgram.serializer(), program) as JsonObject
+    }
+
+    fun decodeProgression(element: JsonElement): Progression? = decodeJson {
+        if (element == JsonNull) return@decodeJson null
+        val rule = element as? JsonObject
+            ?: throw WorkoutException("invalid_progression", "Progression must be a JSON object or null.")
+        rule.rejectQuotedNumbers("progression", "step", "cap")
+        json.decodeFromJsonElement(Progression.serializer(), rule)
     }
 
     fun decodeActions(element: JsonElement): Map<String, ProgramExerciseAction> = decodeJson {
@@ -220,6 +232,7 @@ internal fun Exercise.toProgramExercise(keysById: Map<String, String>) = Program
     startingWeightLb = currentWeightLb,
     increaseLb = increaseLb,
     decreaseLb = decreaseLb,
+    progression = progression,
     movementLadder = movementLadder?.let { ladder ->
         ProgramMovementLadder(
             rungs = ladder.rungs.map { rung ->

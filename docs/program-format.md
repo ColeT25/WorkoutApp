@@ -11,8 +11,9 @@ A program is a UTF-8 JSON document with `version` set to the integer `1`, an `ex
 | `sets` | Positive integer. |
 | `target` | Object specifying the target for each set. See the supported shapes below. |
 | `startingWeightLb` | Finite nonnegative number in pounds. |
-| `increaseLb`, `decreaseLb` | Finite nonnegative progression amounts in pounds. |
-| `movementLadder` | Optional movement progression. Omit for weight progression. |
+| `increaseLb`, `decreaseLb` | Finite nonnegative legacy weight progression amounts in pounds. With a `progression` object use zero for `increaseLb`. Only weight progression can use a nonzero `decreaseLb`. |
+| `progression` | Optional numeric progression with `type`, `step`, and optional `cap`. Omit both progression objects for legacy weight behavior. |
+| `movementLadder` | Optional movement progression. Use independently of `progression`. |
 
 The `target.type` field selects one of these shapes.
 
@@ -25,6 +26,19 @@ The `target.type` field selects one of these shapes.
 Rep counts and seconds must be positive integers. A range requires both bounds, with `maxReps` greater than `minReps`. Every shape accepts optional `side` with the value `"BILATERAL"` or `"PER_SIDE"`. Omitting `side` uses the original bilateral behavior. A per-side target applies to each side within the same set. For example, three sets of 8–12 reps per side are recorded as three sets, each with 8–12 reps on each side.
 
 Existing v1 files with fixed reps or times can still be imported. App versions that predate this extension can read exports that use the original fixed bilateral target shapes. When switching modes after import, the other mode starts at one rep or 60 seconds.
+
+### Numeric progression
+
+Numeric progression uses one of these objects. Steps are positive. Caps are optional and must be at least the current target (the upper bound for a rep range). Weight uses finite pounds, and reps, hold seconds, and sets use whole numbers.
+
+```jsonl
+{"type": "weight", "step": 2.5, "cap": 35}
+{"type": "reps", "step": 1, "cap": 12}
+{"type": "hold_duration", "step": 5, "cap": 40}
+{"type": "sets", "step": 1}
+```
+
+Version 1 exports retain the existing format when no numeric progression object is needed. Legacy files continue to import with their saved weight amounts and ladders. A file with the new field requires a release that supports configurable progression.
 
 ### Movement ladders
 
@@ -40,7 +54,7 @@ Existing v1 files with fixed reps or times can still be imported. App versions t
 }
 ```
 
-The exercise's base targets and weight settings are used with weight progression. A session using a ladder takes its movement and target from the current rung. Import resolves every rung through the exercise mappings and blocks skipped, missing, incompatible, or duplicate links. Reusing a ladder requires its ordered mapped movements, targets, and current rung to agree with the incoming definition. Rename the incoming exercise to import a separate ladder.
+Numeric progression uses the exercise's base targets and weight settings. A session using a ladder takes its movement and target from the current rung. Import resolves every rung through the exercise mappings and blocks skipped, missing, incompatible, or duplicate links. Reusing a ladder requires its ordered mapped movements, targets, and current rung to agree with the incoming definition. Rename the incoming exercise to import a separate ladder.
 
 ## Workouts
 

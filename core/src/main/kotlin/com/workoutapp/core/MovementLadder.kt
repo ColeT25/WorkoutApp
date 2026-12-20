@@ -27,6 +27,7 @@ data class MovementRung(val exerciseId: String, val sets: Int, val target: Progr
         currentWeightLb = 0.0,
         increaseLb = 0.0,
         decreaseLb = 0.0,
+        progression = null,
     )
 }
 

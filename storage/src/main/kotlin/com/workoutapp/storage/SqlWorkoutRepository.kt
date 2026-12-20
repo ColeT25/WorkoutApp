@@ -5,6 +5,7 @@ import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
 import com.workoutapp.core.MovementLadder
 import com.workoutapp.core.MovementLevel
+import com.workoutapp.core.Progression
 import com.workoutapp.core.SessionExercise
 import com.workoutapp.core.SessionStatus
 import com.workoutapp.core.TargetSide
@@ -36,15 +37,15 @@ class SqlWorkoutRepository(
 
     override fun insertExercise(exercise: Exercise) {
         sql.execute(
-            "INSERT INTO exercises (id, name, set_count, rep_count, current_weight_lb, increase_lb, decrease_lb, target_type, duration_seconds, archived, max_rep_count, target_side, movement_ladder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            listOf(exercise.id, exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb, exercise.increaseLb, exercise.decreaseLb, exercise.targetType.name, exercise.durationSeconds, exercise.archived.asInt(), exercise.maxRepCount, exercise.targetSide.name, exercise.movementLadder?.let { Json.encodeToString(it) }),
+            "INSERT INTO exercises (id, name, set_count, rep_count, current_weight_lb, increase_lb, decrease_lb, target_type, duration_seconds, archived, max_rep_count, target_side, movement_ladder, progression) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            listOf(exercise.id, exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb, exercise.increaseLb, exercise.decreaseLb, exercise.targetType.name, exercise.durationSeconds, exercise.archived.asInt(), exercise.maxRepCount, exercise.targetSide.name, exercise.movementLadder?.let { Json.encodeToString(it) }, exercise.progression?.let { Json.encodeToString(it) }),
         )
     }
 
     override fun updateExercise(exercise: Exercise) {
         sql.execute(
-            "UPDATE exercises SET name = ?, set_count = ?, rep_count = ?, current_weight_lb = ?, increase_lb = ?, decrease_lb = ?, target_type = ?, duration_seconds = ?, archived = ?, max_rep_count = ?, target_side = ?, movement_ladder = ? WHERE id = ?",
-            listOf(exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb, exercise.increaseLb, exercise.decreaseLb, exercise.targetType.name, exercise.durationSeconds, exercise.archived.asInt(), exercise.maxRepCount, exercise.targetSide.name, exercise.movementLadder?.let { Json.encodeToString(it) }, exercise.id),
+            "UPDATE exercises SET name = ?, set_count = ?, rep_count = ?, current_weight_lb = ?, increase_lb = ?, decrease_lb = ?, target_type = ?, duration_seconds = ?, archived = ?, max_rep_count = ?, target_side = ?, movement_ladder = ?, progression = ? WHERE id = ?",
+            listOf(exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb, exercise.increaseLb, exercise.decreaseLb, exercise.targetType.name, exercise.durationSeconds, exercise.archived.asInt(), exercise.maxRepCount, exercise.targetSide.name, exercise.movementLadder?.let { Json.encodeToString(it) }, exercise.progression?.let { Json.encodeToString(it) }, exercise.id),
         )
     }
 
@@ -126,7 +127,7 @@ class SqlWorkoutRepository(
 
     private fun insertSessionExercise(sessionId: String, entry: SessionExercise) {
         sql.execute(
-            "INSERT INTO session_exercises (id, session_id, position, planned_exercise_id, planned_exercise_name, planned_set_count, planned_rep_count, planned_weight_lb, performed_exercise_id, performed_exercise_name, performed_set_count, performed_rep_count, performed_weight_lb, performed_increase_lb, performed_decrease_lb, outcome, note, planned_target_type, planned_duration_seconds, performed_target_type, performed_duration_seconds, is_ad_hoc, planned_max_rep_count, planned_target_side, performed_max_rep_count, performed_target_side, upper_rep_target_reached, performed_movement_level, keep_next_target_unchanged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO session_exercises (id, session_id, position, planned_exercise_id, planned_exercise_name, planned_set_count, planned_rep_count, planned_weight_lb, performed_exercise_id, performed_exercise_name, performed_set_count, performed_rep_count, performed_weight_lb, performed_increase_lb, performed_decrease_lb, outcome, note, planned_target_type, planned_duration_seconds, performed_target_type, performed_duration_seconds, is_ad_hoc, planned_max_rep_count, planned_target_side, performed_max_rep_count, performed_target_side, upper_rep_target_reached, performed_movement_level, keep_next_target_unchanged, performed_progression) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             listOf(
                 entry.id,
                 sessionId,
@@ -157,6 +158,7 @@ class SqlWorkoutRepository(
                 entry.upperRepTargetReached?.asInt(),
                 entry.performedMovementLevel?.let { Json.encodeToString(it) },
                 entry.keepNextTargetUnchanged.asInt(),
+                entry.performedProgression?.let { Json.encodeToString(it) },
             ),
         )
     }
@@ -175,6 +177,7 @@ class SqlWorkoutRepository(
         maxRepCount = intOrNull("max_rep_count"),
         targetSide = TargetSide.valueOf(string("target_side")),
         movementLadder = stringOrNull("movement_ladder")?.let { Json.decodeFromString<MovementLadder>(it) },
+        progression = stringOrNull("progression")?.let { Json.decodeFromString<Progression>(it) },
     )
 
     private fun Map<String, Any?>.toWorkout(): Workout {
@@ -232,6 +235,7 @@ class SqlWorkoutRepository(
         upperRepTargetReached = intOrNull("upper_rep_target_reached")?.let { it != 0 },
         performedMovementLevel = stringOrNull("performed_movement_level")?.let { Json.decodeFromString<MovementLevel>(it) },
         keepNextTargetUnchanged = int("keep_next_target_unchanged") != 0,
+        performedProgression = stringOrNull("performed_progression")?.let { Json.decodeFromString<Progression>(it) },
     )
 
     private fun Map<String, Any?>.string(name: String): String = this[name]?.toString()

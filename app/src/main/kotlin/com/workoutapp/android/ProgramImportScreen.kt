@@ -41,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.workoutapp.core.ExerciseTargetType
+import com.workoutapp.core.progressionLabel
 import com.workoutapp.core.Exercise
 import com.workoutapp.core.ProgramExercise
 import com.workoutapp.core.ProgramExerciseAction
@@ -463,10 +465,10 @@ private fun ExerciseComparison(
             )
             val localLadder = existing?.movementLadder
             val incomingLadder = incoming.movementLadder
-            if (localLadder != null || incomingLadder != null) {
+            if (localLadder != null || incomingLadder != null || existing?.progression != null || incoming.progression != null) {
                 ComparisonRow(
-                    existing?.let { if (localLadder == null) "Weight progression" else "Movement ladder" },
-                    if (incomingLadder == null) "Weight progression" else "Movement ladder",
+                    existing?.let { progressionLabel(localLadder != null, it.progression) },
+                    progressionLabel(incomingLadder != null, incoming.progression),
                 )
                 repeat(maxOf(localLadder?.rungs?.size ?: 0, incomingLadder?.rungs?.size ?: 0)) { index ->
                     val localRung = localLadder?.rungs?.getOrNull(index)
@@ -620,18 +622,18 @@ private fun EditProgramExercise(
     var maxReps by rememberSaveable { mutableStateOf(range?.maxReps?.toString().orEmpty()) }
     var seconds by rememberSaveable { mutableStateOf((exercise.target as? ProgramTarget.Time)?.seconds?.toString() ?: "60") }
     var weight by rememberSaveable { mutableStateOf(exercise.startingWeightLb.toString()) }
-    var increase by rememberSaveable { mutableStateOf(exercise.increaseLb.toString()) }
-    var decrease by rememberSaveable { mutableStateOf(exercise.decreaseLb.toString()) }
+    val progressionEditor = rememberProgressionEditor(exercise.progression, exercise.increaseLb, exercise.decreaseLb)
 
     val setCount = sets.toIntOrNull()?.takeIf { it > 0 }
     val targetAmount = (if (isTimed) seconds else reps).toIntOrNull()?.takeIf { it > 0 }
     val upperTarget = maxReps.toIntOrNull()
     val validRange = !isRange || (targetAmount != null && upperTarget != null && upperTarget > targetAmount)
     val startingWeight = weight.nonnegativeAmount()
-    val increaseAmount = increase.nonnegativeAmount()
-    val decreaseAmount = decrease.nonnegativeAmount()
+    val progression = if (exercise.movementLadder != null && exercise.progression == null) {
+        ProgressionValues(null, exercise.increaseLb, exercise.decreaseLb)
+    } else progressionEditor.values()
     val valid = name.isNotBlank() && setCount != null && targetAmount != null &&
-        validRange && startingWeight != null && increaseAmount != null && decreaseAmount != null
+        validRange && startingWeight != null && progression != null
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -654,8 +656,14 @@ private fun EditProgramExercise(
                     }
                 }
                 ImportNumberField("Starting weight (lb)", weight, { weight = it }, KeyboardType.Decimal)
-                ImportNumberField("Increase (lb)", increase, { increase = it }, KeyboardType.Decimal)
-                ImportNumberField("Decrease (lb)", decrease, { decrease = it }, KeyboardType.Decimal)
+                if (exercise.movementLadder == null) {
+                    ProgressionEditor(
+                        progressionEditor, if (isTimed) ExerciseTargetType.TIME else ExerciseTargetType.REPS, isRange,
+                        weightStepLabel = "Increase (lb)", decreaseLabel = "Decrease (lb)",
+                    )
+                } else {
+                    Text("Movement ladder")
+                }
             }
         },
         confirmButton = {
@@ -672,8 +680,9 @@ private fun EditProgramExercise(
                             else -> ProgramTarget.Reps(amount, targetSide)
                         },
                         startingWeightLb = checkNotNull(startingWeight),
-                        increaseLb = checkNotNull(increaseAmount),
-                        decreaseLb = checkNotNull(decreaseAmount),
+                        increaseLb = checkNotNull(progression).increaseLb,
+                        decreaseLb = progression.decreaseLb,
+                        progression = progression.rule,
                     ))
                 },
             ) { Text(if (copyName == null) "Apply edits" else "Keep separate copy") }

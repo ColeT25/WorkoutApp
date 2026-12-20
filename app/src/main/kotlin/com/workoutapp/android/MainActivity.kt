@@ -85,6 +85,7 @@ import com.workoutapp.core.SessionExercise
 import com.workoutapp.core.TargetSide
 import com.workoutapp.core.Workout
 import com.workoutapp.core.WorkoutSession
+import com.workoutapp.core.description
 import com.workoutapp.core.targetDescription
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -527,6 +528,7 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
     }
     val existing = entry?.performedExercise() ?: state.exercises.firstOrNull { it.id == state.editingExerciseId }
     val ladder = existing?.movementLadder
+    val sessionProgression = entry?.performedProgression
     var editLadder by remember(existing?.id) { mutableStateOf(false) }
     var chooseEasier by remember(existing?.id) { mutableStateOf(false) }
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
@@ -541,6 +543,10 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
     var increase by remember(existing?.id) { mutableStateOf(existing?.increaseLb?.toString()?.removeSuffix(".0") ?: "0") }
     var decrease by remember(existing?.id) { mutableStateOf(existing?.decreaseLb?.toString()?.removeSuffix(".0") ?: "0") }
 
+    val progressionEditor = key(existing?.id) {
+        rememberProgressionEditor(existing?.progression, existing?.increaseLb ?: 0.0, existing?.decreaseLb ?: 0.0)
+    }
+
     FormColumn {
         if (entry != null) {
             Text(entry.performedExerciseName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -551,8 +557,8 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
             OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         }
         if (existing != null && entry == null) {
-            Text(if (ladder == null) "Weight progression" else "Movement ladder", fontWeight = FontWeight.SemiBold)
             if (ladder != null) {
+                Text("Movement ladder", fontWeight = FontWeight.SemiBold)
                 Text(existing.targetSummary(state.exercises.associateBy { it.id }))
             }
             OutlinedButton(onClick = { editLadder = true }, enabled = state.activeSession == null) {
@@ -584,13 +590,18 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
             }
             if (entry?.performedMovementLevel == null) {
                 NumberField(if (entry != null) "Weight this workout (lb)" else "Current weight (lb)", weight, { weight = it }, Modifier.fillMaxWidth())
-                Text("Progressive overload", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                if (entry != null) {
+                if (entry == null) {
+                    ProgressionEditor(progressionEditor, targetType, isRange)
+                } else if (sessionProgression == null) {
+                    Text("Weight progression", style = MaterialTheme.typography.titleMedium)
                     Text("When you finish, your result applies these amounts once to the plan weight. Future workouts keep their progression settings.")
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NumberField("Increase by (lb)", increase, { increase = it }, Modifier.weight(1f))
-                    NumberField("Decrease by (lb)", decrease, { decrease = it }, Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NumberField("Increase by (lb)", increase, { increase = it }, Modifier.weight(1f))
+                        NumberField("Decrease by (lb)", decrease, { decrease = it }, Modifier.weight(1f))
+                    }
+                } else {
+                    Text(sessionProgression.description())
+                    Text("Edit progression settings in Plans.")
                 }
             }
         }
@@ -602,20 +613,30 @@ private fun ExerciseFormScreen(state: WorkoutUiState, viewModel: WorkoutViewMode
                 val parsedSeconds = seconds.toIntOrNull()?.takeIf { it > 0 }
                     ?: if (targetType == ExerciseTargetType.TIME) 0 else DEFAULT_DURATION_SECONDS
                 val parsedWeight = weight.toDoubleOrNull() ?: -1.0
-                val parsedIncrease = increase.toDoubleOrNull() ?: -1.0
-                val parsedDecrease = decrease.toDoubleOrNull() ?: -1.0
+                val progression = when {
+                    ladder != null -> checkNotNull(existing).let { ProgressionValues(it.progression, it.increaseLb, it.decreaseLb) }
+                    entry != null -> ProgressionValues(
+                        sessionProgression, increase.toDoubleOrNull() ?: -1.0, decrease.toDoubleOrNull() ?: -1.0,
+                    )
+                    else -> checkNotNull(progressionEditor.values())
+                }
                 if (existing == null) {
-                    viewModel.createExercise(name, parsedSets, parsedReps, parsedWeight, parsedIncrease, parsedDecrease, targetType, parsedSeconds, parsedMax, targetSide)
+                    viewModel.createExercise(
+                        name, parsedSets, parsedReps, parsedWeight, progression.increaseLb, progression.decreaseLb,
+                        targetType, parsedSeconds, parsedMax, targetSide, progression.rule,
+                    )
                 } else {
                     val edited = existing.copy(
                         name = name, setCount = parsedSets, repCount = parsedReps, currentWeightLb = parsedWeight,
-                        increaseLb = parsedIncrease, decreaseLb = parsedDecrease, targetType = targetType,
+                        increaseLb = progression.increaseLb, decreaseLb = progression.decreaseLb, targetType = targetType,
                         durationSeconds = parsedSeconds, maxRepCount = parsedMax, targetSide = targetSide,
+                        progression = progression.rule,
                     )
                     if (entry != null) viewModel.updateSessionExercise(checkNotNull(session).id, entry.id, edited)
                     else viewModel.updateExercise(edited)
                 }
             },
+            enabled = entry != null || ladder != null || progressionEditor.values() != null,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(Icons.Default.Save, contentDescription = null)
@@ -908,6 +929,9 @@ private fun SessionExerciseCard(
                     TextButton(onClick = onChooseEasier) { Text("Choose an easier rung") }
                 }
             }
+            entry.performedProgression?.let { rule ->
+                Text(rule.description(), style = MaterialTheme.typography.bodySmall)
+            }
             val bothSides = entry.performedTargetSide == TargetSide.PER_SIDE
             val maxReps = entry.performedMaxRepCount
             val completed = entry.outcome == ExerciseOutcome.COMPLETED
@@ -915,7 +939,7 @@ private fun SessionExerciseCard(
                 val side = if (bothSides) " on each side" else ""
                 Text(
                     "Complete at least ${entry.performedRepCount} reps in every set$side." +
-                        if (level == null) " Reach $maxReps in every set$side to increase weight." else "",
+                        if (level == null) " Reach $maxReps in every set$side to progress." else "",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1002,13 +1026,19 @@ internal fun TargetSidePicker(side: TargetSide, onPick: (TargetSide) -> Unit) {
 }
 
 @Composable
-internal fun NumberField(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier) {
+internal fun NumberField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier,
+    decimal: Boolean = true,
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number),
         modifier = modifier,
     )
 }

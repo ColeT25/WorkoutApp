@@ -14,6 +14,7 @@ import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.ExerciseTargetType
 import com.workoutapp.core.MovementRung
 import com.workoutapp.core.TargetSide
+import com.workoutapp.core.Progression
 import com.workoutapp.core.ProgramExerciseAction
 import com.workoutapp.core.ProgramImportPreview
 import com.workoutapp.core.ProgramJson
@@ -189,8 +190,22 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createExercise(name: String, sets: Int, reps: Int, weightLb: Double, increaseLb: Double, decreaseLb: Double, targetType: ExerciseTargetType = ExerciseTargetType.REPS, durationSeconds: Int = DEFAULT_DURATION_SECONDS, maxReps: Int? = null, targetSide: TargetSide = TargetSide.BILATERAL) = runAction {
-        applicationCore.createExercise(name, sets, reps, weightLb, increaseLb, decreaseLb, targetType, durationSeconds, maxReps, targetSide)
+    fun createExercise(
+        name: String,
+        sets: Int,
+        reps: Int,
+        weightLb: Double,
+        increaseLb: Double,
+        decreaseLb: Double,
+        targetType: ExerciseTargetType = ExerciseTargetType.REPS,
+        durationSeconds: Int = DEFAULT_DURATION_SECONDS,
+        maxReps: Int? = null,
+        targetSide: TargetSide = TargetSide.BILATERAL,
+        progression: Progression? = null,
+    ) = runAction {
+        applicationCore.createExercise(
+            name, sets, reps, weightLb, increaseLb, decreaseLb, targetType, durationSeconds, maxReps, targetSide, progression,
+        )
         navigate(AppScreen.PLANS)
     }
 
@@ -198,7 +213,7 @@ class WorkoutViewModel(application: Application) : AndroidViewModel(application)
         applicationCore.updateExercise(
             exercise.id, exercise.name, exercise.setCount, exercise.repCount, exercise.currentWeightLb,
             exercise.increaseLb, exercise.decreaseLb, exercise.targetType, exercise.durationSeconds,
-            exercise.maxRepCount, exercise.targetSide,
+            exercise.maxRepCount, exercise.targetSide, exercise.progression, replaceProgression = true,
         )
         navigate(AppScreen.PLANS)
     }

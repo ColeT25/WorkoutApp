@@ -38,6 +38,7 @@ data class Exercise(
     val maxRepCount: Int? = null,
     val targetSide: TargetSide = TargetSide.BILATERAL,
     val movementLadder: MovementLadder? = null,
+    val progression: Progression? = null,
 )
 
 data class WorkoutExerciseRef(
@@ -94,6 +95,7 @@ data class SessionExercise(
     val upperRepTargetReached: Boolean? = null,
     val performedMovementLevel: MovementLevel? = null,
     val keepNextTargetUnchanged: Boolean = false,
+    val performedProgression: Progression? = null,
 ) {
     fun canAdvanceMovement(): Boolean {
         val level = performedMovementLevel ?: return false
@@ -116,6 +118,7 @@ data class SessionExercise(
         durationSeconds = performedDurationSeconds,
         maxRepCount = performedMaxRepCount,
         targetSide = performedTargetSide,
+        progression = performedProgression,
     )
 }
 
