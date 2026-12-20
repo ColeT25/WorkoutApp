@@ -12,7 +12,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.workoutapp.core.ExerciseTargetType
 import com.workoutapp.core.MovementRung
 import com.workoutapp.core.Progression
 import com.workoutapp.core.TargetSide
@@ -182,41 +181,43 @@ class MovementLadderUiTest {
     }
 
     private fun verifyConfiguredHold() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Plans")
+            tap("New exercise")
+            setField("Name", "Side plank practice")
+            tap("Time")
+            tap("Per side")
+            reveal("Progression dimension · Weight")
+            tap("Progression dimension · Weight")
+            tap("Hold duration")
+            reveal("Hold step (sec)")
+            setField("Hold step (sec)", "10")
+            setField("Hold cap (sec)", "65")
+            screenshot("01-hold-progression-editor")
+            reveal("Save exercise")
+            tap("Save exercise")
+            awaitText("Build reusable workouts")
+        }
         val exerciseId = AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
             val app = WorkoutApplication(SqlWorkoutRepository(sql))
             app.listWorkouts().forEach { app.assignWorkoutToDays(it.id, emptySet()) }
-            val exercise = app.createExercise(
-                "Side plank practice", 2, 1, 0.0, 0.0, 0.0,
-                targetType = ExerciseTargetType.TIME, durationSeconds = 20, targetSide = TargetSide.PER_SIDE,
-            )
+            val exercise = app.listExercises().single { it.name == "Side plank practice" }
+            assertEquals(60, exercise.durationSeconds)
+            assertEquals(Progression.HoldDuration(10, 65), exercise.progression)
             val workout = app.createWorkout("Generic hold workout")
             app.addExerciseToWorkout(workout.id, exercise.id)
             app.assignWorkoutToDays(workout.id, setOf(LocalDate.now().dayOfWeek))
             exercise.id
         }
         ActivityScenario.launch(MainActivity::class.java).use {
-            tap("Plans")
-            reveal("Side plank practice")
-            tap("Side plank practice")
-            reveal("Progression dimension · Weight")
-            tap("Progression dimension · Weight")
-            tap("Hold duration")
-            reveal("Hold step (sec)")
-            setField("Hold step (sec)", "10")
-            setField("Hold cap (sec)", "25")
-            screenshot("01-hold-progression-editor")
-            reveal("Save exercise")
-            tap("Save exercise")
-
-            tap("Today")
             startWorkout("Generic hold workout")
-            awaitText("2 sets × 20 sec per side  ·  0 lb")
-            awaitText("Hold duration +10 sec, cap 25 sec")
+            awaitText("3 sets × 60 sec per side  ·  0 lb")
+            awaitText("Hold duration +10 sec, cap 65 sec")
             tap("Completed")
             finishWorkout()
 
             startWorkout("Generic hold workout")
-            awaitText("2 sets × 25 sec per side  ·  0 lb")
+            awaitText("3 sets × 65 sec per side  ·  0 lb")
             screenshot("02-hold-at-cap")
             reveal("Cancel workout")
             tap("Cancel workout")
@@ -227,10 +228,10 @@ class MovementLadderUiTest {
         AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
             val app = WorkoutApplication(SqlWorkoutRepository(sql))
             val exercise = app.listExercises().single { it.id == exerciseId }
-            assertEquals(25, exercise.durationSeconds)
-            assertEquals(Progression.HoldDuration(10, 25), exercise.progression)
+            assertEquals(65, exercise.durationSeconds)
+            assertEquals(Progression.HoldDuration(10, 65), exercise.progression)
             val entry = app.history().single { it.workoutName == "Generic hold workout" }.exercises.single()
-            assertEquals(20, entry.performedDurationSeconds)
+            assertEquals(60, entry.performedDurationSeconds)
             assertEquals(TargetSide.PER_SIDE, entry.performedTargetSide)
         }
     }
@@ -238,8 +239,12 @@ class MovementLadderUiTest {
     private fun setField(label: String, value: String) {
         val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT.id
         val node = awaitText(label)
+        val labelBounds = Rect().also(node::getBoundsInScreen)
         val field = generateSequence(node) { it.parent }.firstOrNull { candidate ->
             candidate.actionList.any { it.id == action }
+        } ?: visibleNodes().firstOrNull { candidate ->
+            candidate.actionList.any { it.id == action } &&
+                Rect().also(candidate::getBoundsInScreen).contains(labelBounds.centerX(), labelBounds.centerY())
         } ?: error("Cannot edit $label")
         val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
         assertTrue("Could not edit $label", field.performAction(action, arguments))
