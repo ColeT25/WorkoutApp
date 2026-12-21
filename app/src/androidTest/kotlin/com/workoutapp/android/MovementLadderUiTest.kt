@@ -159,8 +159,8 @@ class MovementLadderUiTest {
             assertEquals(true, held.upperRepTargetReached)
         }
         verifyWeightedWorkout()
-        verifyConfiguredHold()
         verifySavedHistoryNotes()
+        verifyConfiguredHold()
     }
 
     private fun verifyWeightedWorkout() {
@@ -446,11 +446,13 @@ class MovementLadderUiTest {
         instrumentation.waitForIdleSync()
     }
 
-    private fun pressBack() {
-        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent KEYCODE_BACK"))
+    private fun runInput(command: String) {
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input $command"))
             .bufferedReader().use { it.readText() }
         instrumentation.waitForIdleSync()
     }
+
+    private fun pressBack() = runInput("keyevent KEYCODE_BACK")
 
     private fun reveal(text: String) {
         repeat(3) {
@@ -463,17 +465,10 @@ class MovementLadderUiTest {
     private fun swipeUp() {
         val bounds = Rect()
         checkNotNull(automation.rootInActiveWindow).getBoundsInScreen(bounds)
-        val x = bounds.exactCenterX()
-        val start = bounds.top + bounds.height() * 0.82f
-        val end = bounds.top + bounds.height() * 0.32f
-        val now = SystemClock.uptimeMillis()
-        sendTouch(now, MotionEvent.ACTION_DOWN, x, start)
-        repeat(8) { step ->
-            SystemClock.sleep(35)
-            sendTouch(now, MotionEvent.ACTION_MOVE, x, start + (end - start) * (step + 1) / 8)
-        }
-        sendTouch(now, MotionEvent.ACTION_UP, x, end)
-        instrumentation.waitForIdleSync()
+        val x = bounds.centerX()
+        val start = bounds.top + (bounds.height() * 0.82f).toInt()
+        val end = bounds.top + (bounds.height() * 0.32f).toInt()
+        runInput("swipe $x $start $x $end 350")
     }
 
     private fun sendTouch(down: Long, action: Int, x: Float, y: Float) {
