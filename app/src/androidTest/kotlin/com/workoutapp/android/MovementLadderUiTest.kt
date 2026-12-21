@@ -488,7 +488,7 @@ class MovementLadderUiTest {
     private fun findText(text: String, occurrence: Int = 0): AccessibilityNodeInfo? = visibleNodes().filter { node ->
         node.text?.toString().equals(text, ignoreCase = true) ||
             node.contentDescription?.toString().equals(text, ignoreCase = true)
-    }.drop(occurrence).firstOrNull()
+    }.sortedBy { Rect().also(it::getBoundsInScreen).top }.drop(occurrence).firstOrNull()
 
     private fun visibleNodes(): Sequence<AccessibilityNodeInfo> = sequence {
         val root = automation.rootInActiveWindow ?: return@sequence
