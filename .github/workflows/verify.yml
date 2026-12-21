@@ -171,6 +171,11 @@ jobs:
           for name in 01-hold-progression-editor 02-hold-at-cap; do
             timeout 15s adb exec-out run-as com.workoutapp.android cat "files/progression-screens/$name.png" > "$progression/$name.png"
           done
+          history="$RUNNER_TEMP/workoutapp-history-screenshots"
+          mkdir -p "$history"
+          for name in 01-history-list 02-saved-notes 03-earlier-workout-note 04-earlier-scrolled 05-blank-notes; do
+            timeout 15s adb exec-out run-as com.workoutapp.android cat "files/history-screens/$name.png" > "$history/$name.png"
+          done
           test "$(adb shell pm clear com.workoutapp.android | tr -d '\r')" = Success
           run_test ProgramImportUiTest program-import-instrumentation.txt
 
@@ -204,6 +209,13 @@ jobs:
               with (progression / f"{name}.png").open("rb") as file:
                   if file.read(8) != b"\x89PNG\r\n\x1a\n":
                       raise SystemExit(f"Missing or invalid screenshot: {name}")
+          history = Path(os.environ["RUNNER_TEMP"]) / "workoutapp-history-screenshots"
+          for name in (
+              "01-history-list", "02-saved-notes", "03-earlier-workout-note", "04-earlier-scrolled", "05-blank-notes",
+          ):
+              with (history / f"{name}.png").open("rb") as file:
+                  if file.read(8) != b"\x89PNG\r\n\x1a\n":
+                      raise SystemExit(f"Missing or invalid screenshot: {name}")
           PY
 
       - name: Retain Android smoke reports and logs
@@ -228,4 +240,12 @@ jobs:
         with:
           name: workoutapp-progression-screenshots
           path: ${{ runner.temp }}/workoutapp-progression-screenshots/
+          retention-days: 30
+
+      - name: Upload History screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: workoutapp-history-screenshots
+          path: ${{ runner.temp }}/workoutapp-history-screenshots/
           retention-days: 30

@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.workoutapp.core.ExerciseOutcome
 import com.workoutapp.core.MovementRung
 import com.workoutapp.core.Progression
 import com.workoutapp.core.TargetSide
@@ -108,10 +109,34 @@ class MovementLadderUiTest {
             tap("Completed")
             assertFalse(isVisible("Advance to the next rung when I finish"))
             finishWorkout()
+        }
 
+        val holdDate = "2023-03-21"
+        val assistedDate = "2023-03-20"
+        AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val repository = SqlWorkoutRepository(sql)
+            val history = WorkoutApplication(repository).history()
+            val hold = history.single { it.exercises.single().performedMovementLevel?.rung == 1 }
+            val assisted = history.first { it.exercises.single().upperRepTargetReached == true }
+            repository.updateSession(hold.copy(localDate = holdDate))
+            repository.updateSession(assisted.copy(localDate = assistedDate))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
             tap("History")
-            awaitText("Static hold  ·  3 sets × 25 sec  ·  Rung 2 of 2  ·  completed")
-            awaitText("Assisted movement  ·  2 sets × 6–8 reps  ·  Rung 1 of 2  ·  completed at upper target")
+            tap("$holdDate  ·  1 exercise")
+            awaitText("Static hold")
+            awaitText("3 sets × 25 sec  ·  Rung 2 of 2")
+            awaitText("Completed")
+            assertFalse(isVisible("Workout note"))
+            assertFalse(isVisible("Exercise note"))
+            screenshot("05-blank-notes", "history-screens")
+            tap("Back")
+            tap("$assistedDate  ·  1 exercise")
+            awaitText("Assisted movement")
+            awaitText("2 sets × 6–8 reps  ·  Rung 1 of 2")
+            awaitText("Completed at upper target")
+            pressBack()
+            awaitText("History")
 
             tap("Plans")
             tap("Export program")
@@ -134,6 +159,7 @@ class MovementLadderUiTest {
             assertEquals(true, held.upperRepTargetReached)
         }
         verifyWeightedWorkout()
+        verifySavedHistoryNotes()
         verifyConfiguredHold()
     }
 
@@ -236,6 +262,109 @@ class MovementLadderUiTest {
         }
     }
 
+    private fun verifySavedHistoryNotes() {
+        val workoutName = "Step-up practice"
+        val workoutNote = "Steady pace. Keep the same setup next time."
+        val exerciseNote = "Pause briefly at the top of each rep."
+        val earlierWorkoutName = "Earlier practice"
+        val earlierExerciseNote = "The substitute was more comfortable."
+        val earlierWorkoutNote = listOf(
+            "Use this entry to compare setups across sessions.",
+            "Start with a lighter warm-up.",
+            "Keep the bench clear between sets.",
+            "The first set helped establish the tempo.",
+            "Rest a little longer before the second set.",
+            "Keep the same grip for the whole set.",
+            "Check that the last rep matches the first.",
+            "Take time to reset between the movements.",
+            "Save the adjusted target for this workout.",
+            "Finish with a short cooldown.",
+            "Record how the alternate setup felt.",
+            "Record any changes in the exercise note.",
+            "Compare with the next session before changing the plan.",
+            "End of the saved workout note.",
+        ).joinToString("\n\n")
+
+        AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val app = WorkoutApplication(SqlWorkoutRepository(sql))
+            app.listWorkouts().forEach { app.assignWorkoutToDays(it.id, emptySet()) }
+            val plannedRow = app.createExercise("Planned row", 3, 8, 30.0, 0.0, 0.0)
+            val substitute = app.createExercise("Supported row", 2, 6, 15.0, 0.0, 0.0, maxRepCount = 10)
+            val cooldown = app.createExercise("Cooldown practice", 1, 5, 0.0, 0.0, 0.0)
+            val earlierWorkout = app.createWorkout(earlierWorkoutName)
+            app.addExerciseToWorkout(earlierWorkout.id, plannedRow.id)
+            app.addExerciseToWorkout(earlierWorkout.id, cooldown.id)
+            val earlier = app.startSession(
+                earlierWorkout.id, localDate = "2023-03-14", substitutions = mapOf(plannedRow.id to substitute.id),
+            )
+            app.recordExerciseOutcome(earlier.id, plannedRow.id, ExerciseOutcome.COMPLETED, earlierExerciseNote, false)
+            app.recordExerciseOutcome(earlier.id, cooldown.id, ExerciseOutcome.NOT_COMPLETED, " \n ")
+            app.finishSession(earlier.id, earlierWorkoutNote)
+
+            val stepUp = app.createExercise("Weighted step-up", 3, 8, 10.0, 2.5, 0.0)
+            val workout = app.createWorkout(workoutName)
+            app.addExerciseToWorkout(workout.id, stepUp.id)
+            app.assignWorkoutToDays(workout.id, setOf(LocalDate.now().dayOfWeek))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            startWorkout(workoutName)
+            reveal("Exercise notes")
+            setField("Exercise notes", exerciseNote)
+            tap("Completed")
+            reveal("Workout notes")
+            setField("Workout notes", workoutNote)
+            finishWorkout()
+        }
+        val beforeViewing = AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val app = WorkoutApplication(SqlWorkoutRepository(sql))
+            val saved = app.history().single { it.workoutName == workoutName }
+            assertEquals(workoutNote, saved.note)
+            assertEquals(exerciseNote, saved.exercises.single().note)
+            Triple(app.history(), app.listWorkouts(), app.listExercises())
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("History")
+            awaitText(workoutName)
+            assertFalse(isVisible(workoutNote))
+            assertFalse(isVisible(exerciseNote))
+            assertFalse(isVisible("Weighted step-up"))
+            screenshot("01-history-list", "history-screens")
+
+            tap(workoutName)
+            awaitText(workoutNote)
+            awaitText("Weighted step-up")
+            awaitText("3 sets × 8 reps  ·  10 lb")
+            awaitText("Completed")
+            awaitText(exerciseNote)
+            screenshot("02-saved-notes", "history-screens")
+            tap("Back")
+            awaitText("History")
+
+            reveal(earlierWorkoutName)
+            tap(earlierWorkoutName)
+            awaitText("2023-03-14")
+            awaitText(earlierWorkoutNote)
+            assertFalse(isVisible(earlierExerciseNote))
+            screenshot("03-earlier-workout-note", "history-screens")
+            reveal(earlierExerciseNote)
+            awaitText("Supported row")
+            awaitText("2 sets × 6–10 reps  ·  15 lb")
+            awaitText("Completed within range")
+            reveal("Not completed")
+            awaitText("Cooldown practice")
+            assertFalse(isVisible("Planned row"))
+            assertEquals(1, visibleNodes().count { it.text?.toString() == "Exercise note" })
+            screenshot("04-earlier-scrolled", "history-screens")
+            pressBack()
+            awaitText(earlierWorkoutName)
+            assertFalse(isVisible("Workout details"))
+        }
+        AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val app = WorkoutApplication(SqlWorkoutRepository(sql))
+            assertEquals(beforeViewing, Triple(app.history(), app.listWorkouts(), app.listExercises()))
+        }
+    }
+
     private fun setField(label: String, value: String) {
         val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT.id
         val node = awaitText(label)
@@ -251,10 +380,10 @@ class MovementLadderUiTest {
         instrumentation.waitForIdleSync()
     }
 
-    private fun screenshot(name: String) {
+    private fun screenshot(name: String, directoryName: String = "progression-screens") {
         SystemClock.sleep(500)
         instrumentation.waitForIdleSync()
-        val directory = File(instrumentation.targetContext.filesDir, "progression-screens").apply { mkdirs() }
+        val directory = File(instrumentation.targetContext.filesDir, directoryName).apply { mkdirs() }
         val bitmap = checkNotNull(automation.takeScreenshot())
         try {
             File(directory, "$name.png").outputStream().use {
@@ -317,6 +446,14 @@ class MovementLadderUiTest {
         instrumentation.waitForIdleSync()
     }
 
+    private fun runInput(command: String) {
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input $command"))
+            .bufferedReader().use { it.readText() }
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun pressBack() = runInput("keyevent KEYCODE_BACK")
+
     private fun reveal(text: String) {
         repeat(3) {
             if (isVisible(text)) return
@@ -328,17 +465,10 @@ class MovementLadderUiTest {
     private fun swipeUp() {
         val bounds = Rect()
         checkNotNull(automation.rootInActiveWindow).getBoundsInScreen(bounds)
-        val x = bounds.exactCenterX()
-        val start = bounds.top + bounds.height() * 0.82f
-        val end = bounds.top + bounds.height() * 0.32f
-        val now = SystemClock.uptimeMillis()
-        sendTouch(now, MotionEvent.ACTION_DOWN, x, start)
-        repeat(8) { step ->
-            SystemClock.sleep(35)
-            sendTouch(now, MotionEvent.ACTION_MOVE, x, start + (end - start) * (step + 1) / 8)
-        }
-        sendTouch(now, MotionEvent.ACTION_UP, x, end)
-        instrumentation.waitForIdleSync()
+        val x = bounds.centerX()
+        val start = bounds.top + (bounds.height() * 0.82f).toInt()
+        val end = bounds.top + (bounds.height() * 0.32f).toInt()
+        runInput("swipe $x $start $x $end 350")
     }
 
     private fun sendTouch(down: Long, action: Int, x: Float, y: Float) {

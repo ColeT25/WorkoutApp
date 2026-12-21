@@ -24,11 +24,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
@@ -75,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.workoutapp.core.DEFAULT_DURATION_SECONDS
@@ -146,7 +150,22 @@ private fun WorkoutApp(viewModel: WorkoutViewModel) {
                 ProgramImportScreen(it, viewModel::editProgramDraft, viewModel::importReviewedProgram)
             }
         }
-        AppScreen.HISTORY -> MainScaffold(viewModel, AppScreen.HISTORY, snackbarHostState) { HistoryScreen(state) }
+        AppScreen.HISTORY -> {
+            var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+            val listState = rememberLazyListState()
+            val selectedSession = state.history.firstOrNull { it.id == selectedSessionId }
+            if (selectedSession == null) {
+                MainScaffold(viewModel, AppScreen.HISTORY, snackbarHostState) {
+                    HistoryScreen(state.history, listState) { selectedSessionId = it }
+                }
+            } else {
+                val closeDetail = { selectedSessionId = null }
+                BackHandler(onBack = closeDetail)
+                FormScaffold(snackbarHostState, "Workout details", onBack = closeDetail) {
+                    HistoryDetailScreen(selectedSession)
+                }
+            }
+        }
         AppScreen.EXERCISE_FORM -> FormScaffold(
             snackbarHostState,
             "Exercise",
@@ -460,20 +479,94 @@ private fun PlansScreen(
 }
 
 @Composable
-private fun HistoryScreen(state: WorkoutUiState) {
+private fun HistoryScreen(
+    history: List<WorkoutSession>,
+    listState: LazyListState,
+    onOpenSession: (String) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Text("History", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        }
+        if (history.isEmpty()) {
+            item { EmptyState("No completed workouts yet.", "Your finished sessions will appear here.") }
+        } else {
+            items(history, key = { it.id }) { session ->
+                HistoryCard(session) { onOpenSession(session.id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryCard(session: WorkoutSession, onOpen: () -> Unit) {
+    val count = session.exercises.size
+    val exerciseCount = if (count == 1) "1 exercise" else "$count exercises"
+    Card(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    session.workoutName,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text("${session.localDate}  ·  $exerciseCount", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        }
+    }
+}
+
+@Composable
+private fun HistoryDetailScreen(session: WorkoutSession) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("History", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("Completed sessions", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(session.workoutName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(session.localDate, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        if (state.history.isEmpty()) {
-            item { EmptyState("No completed workouts yet.", "Your finished sessions will appear here.") }
-        } else {
-            items(state.history, key = { it.id }) { session -> HistoryCard(session) }
+        if (session.note.isNotBlank()) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Workout note", style = MaterialTheme.typography.titleSmall)
+                        Text(session.note, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+        items(session.exercises, key = { it.id }) { entry ->
+            val outcome = when (entry.upperRepTargetReached) {
+                true -> "Completed at upper target"
+                false -> "Completed within range"
+                null -> entry.outcome?.name?.lowercase()?.replace('_', ' ')?.replaceFirstChar(Char::uppercaseChar) ?: "Unknown"
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(entry.performedExerciseName, style = MaterialTheme.typography.titleMedium)
+                    Text(entry.targetSummary(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(outcome, style = MaterialTheme.typography.labelLarge)
+                    if (entry.note.isNotBlank()) {
+                        Text("Exercise note", style = MaterialTheme.typography.titleSmall)
+                        Text(entry.note, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
         }
     }
 }
@@ -494,28 +587,6 @@ private fun WorkoutCard(workout: Workout, exerciseNames: Map<String, String>, en
                 Spacer(Modifier.width(6.dp))
                 Text("Start workout")
             }
-        }
-    }
-}
-
-@Composable
-private fun HistoryCard(session: WorkoutSession) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(session.workoutName, fontWeight = FontWeight.Bold)
-                Text(session.localDate, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text("${session.exercises.size} exercises", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            session.exercises.forEach { entry ->
-                val status = when (entry.upperRepTargetReached) {
-                    true -> "completed at upper target"
-                    false -> "completed within range"
-                    null -> entry.outcome?.name?.lowercase()?.replace('_', ' ') ?: "unknown"
-                }
-                Text("${entry.performedExerciseName}  ·  ${entry.targetSummary()}  ·  $status", style = MaterialTheme.typography.bodySmall)
-            }
-            if (session.note.isNotBlank()) Text(session.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
