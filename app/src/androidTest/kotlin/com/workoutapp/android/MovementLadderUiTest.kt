@@ -109,9 +109,21 @@ class MovementLadderUiTest {
             tap("Completed")
             assertFalse(isVisible("Advance to the next rung when I finish"))
             finishWorkout()
+        }
 
+        val holdDate = "2023-03-21"
+        val assistedDate = "2023-03-20"
+        AndroidSqlExecutor(instrumentation.targetContext).use { sql ->
+            val repository = SqlWorkoutRepository(sql)
+            val history = WorkoutApplication(repository).history()
+            val hold = history.single { it.exercises.single().performedMovementLevel?.rung == 1 }
+            val assisted = history.first { it.exercises.single().upperRepTargetReached == true }
+            repository.updateSession(hold.copy(localDate = holdDate))
+            repository.updateSession(assisted.copy(localDate = assistedDate))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
             tap("History")
-            tap("Generic ladder workout")
+            tap("$holdDate  ·  1 exercise")
             awaitText("Static hold")
             awaitText("3 sets × 25 sec  ·  Rung 2 of 2")
             awaitText("Completed")
@@ -119,7 +131,7 @@ class MovementLadderUiTest {
             assertFalse(isVisible("Exercise note"))
             screenshot("05-blank-notes", "history-screens")
             tap("Back")
-            tap("Generic ladder workout", occurrence = 1)
+            tap("$assistedDate  ·  1 exercise")
             awaitText("Assisted movement")
             awaitText("2 sets × 6–8 reps  ·  Rung 1 of 2")
             awaitText("Completed at upper target")
@@ -264,6 +276,10 @@ class MovementLadderUiTest {
             "Rest a little longer before the second set.",
             "Keep the same grip for the whole set.",
             "Check that the last rep matches the first.",
+            "Take time to reset between the movements.",
+            "Save the adjusted target for this workout.",
+            "Finish with a short cooldown.",
+            "Record how the alternate setup felt.",
             "Record any changes in the exercise note.",
             "Compare with the next session before changing the plan.",
             "End of the saved workout note.",
@@ -328,7 +344,7 @@ class MovementLadderUiTest {
             tap(earlierWorkoutName)
             awaitText("2023-03-14")
             awaitText(earlierWorkoutNote)
-            assertFalse(isVisible("Cooldown practice"))
+            assertFalse(isVisible(earlierExerciseNote))
             screenshot("03-earlier-workout-note", "history-screens")
             reveal(earlierExerciseNote)
             awaitText("Supported row")
@@ -413,8 +429,8 @@ class MovementLadderUiTest {
         awaitText("Today")
     }
 
-    private fun tap(text: String, occurrence: Int = 0) {
-        val node = awaitText(text, occurrence)
+    private fun tap(text: String) {
+        val node = awaitText(text)
         val clickAction = AccessibilityNodeInfo.ACTION_CLICK
         val clickable = generateSequence(node) { it.parent }.firstOrNull { candidate ->
             candidate.isEnabled && candidate.actionList.any { it.id == clickAction }
@@ -473,22 +489,22 @@ class MovementLadderUiTest {
 
     private fun isVisible(text: String): Boolean = findText(text) != null
 
-    private fun awaitText(text: String, occurrence: Int = 0): AccessibilityNodeInfo {
+    private fun awaitText(text: String): AccessibilityNodeInfo {
         val deadline = SystemClock.uptimeMillis() + 12_000
         do {
-            findText(text, occurrence)?.let { return it }
+            findText(text)?.let { return it }
             SystemClock.sleep(100)
         } while (SystemClock.uptimeMillis() < deadline)
         val visibleLabels = visibleNodes()
             .flatMap { sequenceOf(it.text, it.contentDescription) }
             .filterNotNull().distinct().take(30).joinToString()
-        error("Could not find visible text: $text (occurrence ${occurrence + 1}). Visible labels: $visibleLabels")
+        error("Could not find visible text: $text. Visible labels: $visibleLabels")
     }
 
-    private fun findText(text: String, occurrence: Int = 0): AccessibilityNodeInfo? = visibleNodes().filter { node ->
+    private fun findText(text: String): AccessibilityNodeInfo? = visibleNodes().firstOrNull { node ->
         node.text?.toString().equals(text, ignoreCase = true) ||
             node.contentDescription?.toString().equals(text, ignoreCase = true)
-    }.sortedBy { Rect().also(it::getBoundsInScreen).top }.drop(occurrence).firstOrNull()
+    }
 
     private fun visibleNodes(): Sequence<AccessibilityNodeInfo> = sequence {
         val root = automation.rootInActiveWindow ?: return@sequence
