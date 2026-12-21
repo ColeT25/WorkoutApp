@@ -76,6 +76,14 @@ class JsonlCommandProcessorTest {
             assertEquals(115.0, exercise.double("weightLb"))
         }
 
+        JdbcSqlExecutor(database).use { executor ->
+            val processor = JsonlCommandProcessor(com.workoutapp.core.WorkoutApplication(com.workoutapp.storage.SqlWorkoutRepository(executor)))
+            val history = arrayResult(processor, """{"op":"history"}""").single().jsonObject
+            assertEquals(sessionId, history.string("id"))
+            assertEquals("Saved at finish", history.string("note"))
+            assertEquals("Felt strong", history.elements("exercises").single().jsonObject.string("note"))
+        }
+
         directory.toFile().deleteRecursively()
     }
 

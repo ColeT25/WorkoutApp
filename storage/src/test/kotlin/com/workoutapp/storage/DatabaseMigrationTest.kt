@@ -158,7 +158,8 @@ class DatabaseMigrationTest {
             DatabaseSchemaManager.ensureLatest(sql)
             assertEquals(DatabaseSchema.CURRENT_VERSION.toString(), sql.query("SELECT version FROM workoutapp_schema").single()["version"].toString())
             val exercise = repository.getExercise("exercise-1")!!
-            val sessionExercise = repository.querySessionExercise("session-exercise-1")
+            val session = checkNotNull(repository.getSession("session-1"))
+            val sessionExercise = session.exercises.single()
 
             assertEquals("Bench Press", exercise.name)
             assertEquals(100.0, exercise.currentWeightLb)
@@ -172,6 +173,7 @@ class DatabaseMigrationTest {
             assertEquals(expectedMaximum, exercise.maxRepCount)
             assertNull(exercise.movementLadder)
             assertNull(exercise.progression)
+            assertEquals("Finished", session.note)
             assertEquals("Strong session", sessionExercise.note)
             assertEquals(type, sessionExercise.plannedTargetType)
             assertEquals(type, sessionExercise.performedTargetType)
@@ -230,5 +232,3 @@ class DatabaseMigrationTest {
         }
     }
 }
-
-private fun SqlWorkoutRepository.querySessionExercise(id: String) = getSession("session-1")!!.exercises.single { it.id == id }
